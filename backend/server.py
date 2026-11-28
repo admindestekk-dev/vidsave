@@ -27,7 +27,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import hmac
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 import logging
 import random
@@ -185,6 +185,8 @@ TIKTOK_HTTP_HEADERS: dict[str, str] = {
     "Sec-Fetch-Mode": "cors",
     "Sec-Fetch-Site": "same-site",
 }
+
+TIKTOK_EXTRACTOR_ARGS = {"app_info": [""]}
 
 # Impersonation target: 'chrome' or 'firefox'
 IMPERSONATE_TARGET = os.environ.get("VIDSAVE_IMPERSONATE", "chrome").strip() or "chrome"
@@ -614,6 +616,71 @@ def _get_platform_cookie_file(platform: str) -> str | None:
             conn.close()
 
 
+INSTAGRAM_LOGIN_REQUIRED = "INSTAGRAM_LOGIN_REQUIRED"
+_INSTAGRAM_LOGIN_MESSAGE = (
+    "Instagram içeriğine sunucudan erişilemiyor. "
+    "İçeriği cihazınızdaki oturumla açın."
+)
+
+
+class InstagramLoginRequired(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__(_INSTAGRAM_LOGIN_MESSAGE)
+
+
+class InstagramCookieConfigurationError(RuntimeError):
+    pass
+
+
+def _is_instagram_url(url: str) -> bool:
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return any(host == domain or host.endswith("." + domain)
+               for domain in ("instagram.com", "instagr.am"))
+
+
+@contextmanager
+def _instagram_cookie_file(url: str):
+    if not _is_instagram_url(url):
+        yield None
+        return
+
+    configured = os.environ.get("INSTAGRAM_COOKIES_TXT", "").strip()
+    if not configured:
+        cookiefile = _get_platform_cookie_file("instagram")
+        if not cookiefile:
+            raise InstagramLoginRequired()
+        yield cookiefile
+        return
+
+    # yt-dlp may rewrite its cookie file; never modify the configured original.
+    temporary_path = None
+    try:
+        try:
+            with tempfile.NamedTemporaryFile(prefix="instagram-", suffix=".txt", delete=False) as copy:
+                temporary_path = copy.name
+                with open(configured, "rb") as source:
+                    shutil.copyfileobj(source, copy)
+        except OSError as exc:
+            raise InstagramCookieConfigurationError(
+                "Instagram çerez dosyası okunamadı."
+            ) from exc
+        yield temporary_path
+    finally:
+        if temporary_path is not None:
+            os.unlink(temporary_path)
+
+
+def _raise_ytdlp_error(url: str, message: str) -> None:
+    if _is_instagram_url(url) and re.search(
+        r"HTTP Error 403|login required|log in|sign in|"
+        r"Instagram sent an empty media response|not granting access|"
+        r"checkpoint_required|ip.block",
+        message, re.I,
+    ):
+        raise InstagramLoginRequired()
+    raise RuntimeError(_clean_error(message))
+
+
 def clean_song_title(title: str) -> str:
     """Smartly cleans noise keywords, bracketed video tags, and file extensions from title.
 
@@ -734,7 +801,7 @@ def _extract_lyrics_from_mp3(mp3_path: str) -> str | None:
 # Universal yt-dlp configuration with aggressive bot mask headers to bypass TikTok 403 barriers
 ydl_opts: dict[str, Any] = {
     "extractor_args": {
-        "tiktok": {"web_search": [""]},
+        "tiktok": TIKTOK_EXTRACTOR_ARGS,
         "youtube": {
             "player_client": [YT_PLAYER_CLIENT] if YT_PLAYER_CLIENT else ["ios"]
         },
@@ -1222,7 +1289,11 @@ def _base_args(
     effective_client = youtube_client or YT_PLAYER_CLIENT
     if effective_client:
         args += ["--extractor-args", f"youtube:player_client={effective_client}"]
-    args += ["--extractor-args", "tiktok:web_search="]
+    if is_tiktok:
+        args += [
+            "--extractor-args",
+            f"tiktok:app_info={','.join(TIKTOK_EXTRACTOR_ARGS['app_info'])}",
+        ]
     if proxy:
         args += ["--proxy", proxy]
 
@@ -1398,14 +1469,17 @@ def _run_json(
     instead of the single format matching ``height``.
     """
     is_search = _is_search_source(url)
-    cmd = _base_args(allow_playlist_items=is_search, source_url=url) + ["-J", "--no-download"]
-    if not formats:
-        cmd += ["-f", _format_selector(kind, height)]
-    cmd += ["--", url]
-    proc = _execute_ytdlp(cmd, timeout=timeout)
+    with _instagram_cookie_file(url) as cookiefile:
+        cmd = _base_args(
+            allow_playlist_items=is_search, source_url=url, cookiefile=cookiefile
+        ) + ["-J", "--no-download"]
+        if not formats:
+            cmd += ["-f", _format_selector(kind, height)]
+        cmd += ["--", url]
+        proc = _execute_ytdlp(cmd, timeout=timeout)
     if proc.returncode != 0 or not proc.stdout.strip():
         message = (proc.stderr or proc.stdout or "yt-dlp failed").strip()
-        raise RuntimeError(_clean_error(message))
+        _raise_ytdlp_error(url, message)
     info = json.loads(proc.stdout)
     if is_search:
         info = _unwrap_search_result(info)
@@ -1726,27 +1800,6 @@ def _download_job_to_disk(job: Job, target_source: str | None = None) -> str:
 
     src = target_source or job.source
     out_tmpl = os.path.join(WORK_DIR, f"{job.id}.%(ext)s")
-    cookiefile = None
-    if "instagram.com" in src.lower() or "instagr.am" in src.lower():
-        cookiefile = _get_platform_cookie_file("instagram")
-
-    cmd = _base_args(
-        allow_playlist_items=_is_search_source(src),
-        cookiefile=cookiefile,
-        source_url=src,
-    ) + [
-        "-f",
-        _format_selector(job.kind, job.height),
-    ]
-    if job.kind == "audio":
-        if FFMPEG_PATH:
-            q = f"{job.height}K" if (job.height and job.height in (128, 192, 256, 320)) else "0"
-            cmd += ["-x", "--audio-format", "mp3", "--audio-quality", q]
-    else:
-        if FFMPEG_PATH:
-            cmd += ["--merge-output-format", "mp4"]
-    cmd += ["-o", out_tmpl, "--", src]
-
     _PROGRESS_RE = re.compile(
         r"\[download\]\s+(\d+(?:\.\d+)?)%\s+of\s+~?([0-9.]+[A-Za-z]+)\s+at\s+([0-9.]+[A-Za-z]+/s)\s+ETA\s+([0-9:]+)"
     )
@@ -1772,9 +1825,22 @@ def _download_job_to_disk(job: Job, target_source: str | None = None) -> str:
                 job.percent_str = f"{pct_val:.1f}%"
                 print(f"[VidSave Backend Progress] Job {job.id[:8]}: {job.percent_str}")
 
-    proc = _execute_ytdlp(cmd, timeout=1800, progress_callback=_ytdlp_progress_hook)
+    with _instagram_cookie_file(src) as cookiefile:
+        cmd = _base_args(
+            allow_playlist_items=_is_search_source(src),
+            cookiefile=cookiefile,
+            source_url=src,
+        ) + ["-f", _format_selector(job.kind, job.height)]
+        if job.kind == "audio":
+            if FFMPEG_PATH:
+                q = f"{job.height}K" if (job.height and job.height in (128, 192, 256, 320)) else "0"
+                cmd += ["-x", "--audio-format", "mp3", "--audio-quality", q]
+        elif FFMPEG_PATH:
+            cmd += ["--merge-output-format", "mp4"]
+        cmd += ["-o", out_tmpl, "--", src]
+        proc = _execute_ytdlp(cmd, timeout=1800, progress_callback=_ytdlp_progress_hook)
     if proc.returncode != 0:
-        raise RuntimeError(_clean_error(proc.stderr or proc.stdout or "yt-dlp failed"))
+        _raise_ytdlp_error(src, proc.stderr or proc.stdout or "yt-dlp failed")
 
     produced = [
         os.path.join(WORK_DIR, name)
@@ -1933,6 +1999,10 @@ def _work(job: Job) -> None:
         )
         job.progress = 1.0
         job.status = "ready"
+        _update_job_in_db(job)
+    except InstagramLoginRequired:
+        job.error = INSTAGRAM_LOGIN_REQUIRED
+        job.status = "error"
         _update_job_in_db(job)
     except subprocess.TimeoutExpired:
         job.error = "İşlem zaman aşımına uğradı."
@@ -2151,7 +2221,11 @@ def _job_payload(job: Job) -> dict[str, Any]:
             os.path.getsize(job.filepath) if job.filepath else None
         )
     if job.status == "error":
-        payload["error"] = job.error
+        if job.error == INSTAGRAM_LOGIN_REQUIRED:
+            payload["error"] = _INSTAGRAM_LOGIN_MESSAGE
+            payload["error_code"] = INSTAGRAM_LOGIN_REQUIRED
+        else:
+            payload["error"] = job.error
     return payload
 
 
@@ -2777,6 +2851,16 @@ def api_analyze() -> Response | tuple[Response, int]:
     try:
         # 1. Primary engine: yt-dlp metadata extraction
         info = _run_json(lookup_url, kind, formats=True, timeout=40)
+    except InstagramLoginRequired:
+        return jsonify(
+            status="error",
+            error={"code": INSTAGRAM_LOGIN_REQUIRED, "message": _INSTAGRAM_LOGIN_MESSAGE},
+        ), 403
+    except InstagramCookieConfigurationError:
+        return jsonify(
+            status="error",
+            error={"code": "instagram.cookie_config_invalid", "message": "Instagram çerez dosyası okunamadı."},
+        ), 503
     except Exception as ytdlp_err:
         logging.warning("yt-dlp analyze error for %s: %s", target_url, ytdlp_err)
         if lookup_url != target_url:
@@ -2935,6 +3019,11 @@ def api_analyze() -> Response | tuple[Response, int]:
                 title = job.title or title
                 ext = job.ext or ext
                 duration = job.duration or duration
+            elif job.status == "error" and job.error == INSTAGRAM_LOGIN_REQUIRED:
+                return jsonify(
+                    status="error",
+                    error={"code": INSTAGRAM_LOGIN_REQUIRED, "message": _INSTAGRAM_LOGIN_MESSAGE},
+                ), 403
             elif is_segmented_manifest:
                 clean_download_url = None
         except Exception as job_err:

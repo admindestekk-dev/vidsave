@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit.dart';
-import 'package:ffmpeg_kit_flutter_new_min_gpl/return_code.dart';
+import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/foundation.dart';
 
 /// Service that executes FFmpeg commands directly on the user's phone CPU
-/// using ffmpeg_kit_flutter_min_gpl.
+/// using FFmpeg Kit.
 ///
 /// Features:
 /// 1. Mux separate high-resolution video and audio streams into single MP4.
@@ -157,7 +157,7 @@ class LocalFFmpegService {
       args.addAll(['-af', filter]);
     }
 
-    // Standard high-quality MP3 encoding (using libmp3lame with fallback to mp3)
+    // Standard high-quality MP3 encoding.
     args.addAll([
       '-vn',
       '-c:a',

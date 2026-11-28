@@ -136,23 +136,28 @@ class MultiThreadedDownloader {
       await Future.wait(futures);
 
       // 3. Parçaları Sıralı Olarak Tek Dosyada Birleştir (Merge)
-      final outputSink = targetFile.openSync(mode: FileMode.write);
+      final outputSink = targetFile.openWrite(mode: FileMode.write);
       try {
         for (final chunk in chunkFiles) {
-          if (chunk.existsSync()) {
-            final bytes = chunk.readAsBytesSync();
-            outputSink.writeFromSync(bytes);
-            chunk.deleteSync(); // Geçici parçayı sil
+          if (!await chunk.exists()) {
+            throw FileSystemException(
+              'İndirme parçası bulunamadı.',
+              chunk.path,
+            );
           }
+          await outputSink.addStream(chunk.openRead());
+          await chunk.delete();
         }
       } finally {
-        outputSink.closeSync();
+        await outputSink.close();
       }
 
       onProgress?.call(totalSize, totalSize);
       return targetFile;
     } catch (e) {
-      debugPrint('MultiThreadedDownloader parçalı indirme hatası: $e. Standart tek parça indirmeye geçiliyor...');
+      debugPrint(
+        'MultiThreadedDownloader parçalı indirme hatası: $e. Standart tek parça indirmeye geçiliyor...',
+      );
       // Hata durumunda geçici parçaları temizle
       for (final chunk in chunkFiles) {
         if (chunk.existsSync()) {
@@ -160,6 +165,11 @@ class MultiThreadedDownloader {
             chunk.deleteSync();
           } catch (_) {}
         }
+      }
+      if (await targetFile.exists()) {
+        try {
+          await targetFile.delete();
+        } catch (_) {}
       }
       // Parçalı indirme Range reddi veya kopma yaşadıysa tek parça akışla kurtar
       await _dio.download(

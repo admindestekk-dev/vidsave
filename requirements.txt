@@ -3,8 +3,8 @@ flask-cors
 Flask-Limiter
 python-dotenv>=1.0,<2
 requests
-yt-dlp
-curl-cffi
+yt-dlp>=2026.11.23
+curl-cffi>=0.17.0
 gunicorn
 firebase-admin>=6.5,<8
 google-auth>=2.29,<3

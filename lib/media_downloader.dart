@@ -189,23 +189,20 @@ class ResolvedMedia {
 String evrenselTemizUrl(String hamUrl) {
   if (hamUrl.trim().isEmpty) return '';
 
-  final raw = hamUrl.trim();
-  final urlMatch = RegExp(r'https?://[^\s<>"{}|\\^~\[\]`]+').firstMatch(raw);
+  final raw = hamUrl
+      .trim()
+      .replaceAll('&amp;', '&')
+      .replaceAll(r'\u0026', '&')
+      .replaceAll(r'\u002F', '/')
+      .replaceAll(r'\u002f', '/')
+      .replaceAll(r'\/', '/');
+  final urlMatch = RegExp(r'https?://[^\s<>"{}|\\^\[\]`]+').firstMatch(raw);
   var link = (urlMatch != null ? urlMatch.group(0)! : raw)
       .replaceAll('"', '')
       .replaceAll("'", '')
       .trim();
 
-  // 2. HTML kaçışları (&amp;)
-  link = link.replaceAll('&amp;', '&');
-
-  // 3. \u0026, \u002F, \/, \\ ters eğik çizgi ve Unicode kaçışlarını düzelt
-  link = link
-      .replaceAll(r'\u0026', '&')
-      .replaceAll(r'\u002F', '/')
-      .replaceAll(r'\u002f', '/')
-      .replaceAll(r'\/', '/')
-      .replaceAll(r'\', '/');
+  link = link.replaceAll(r'\', '/');
 
   // 4. Hatalı kırpılma sonucu metin olarak kalmış "u002F" veya "u002f" kalıntılarını temizle
   link = link.replaceAll(RegExp(r'u002f', caseSensitive: false), '/');
@@ -268,8 +265,7 @@ class MediaResolverException implements Exception {
   String toString() => message;
 }
 
-/// Minimum geçerli medya dosya boyutu güvenlik sigortası eşiği (1 MB = 1024 * 1024 bayt).
-/// Sahte HTML hata sayfaları (2 KB - 50 KB) bu eşiğe takılarak cihaz hafızasına yazılması engellenir.
+/// Small downloads below this threshold require a recognizable media signature.
 const int kMinValidMediaBytes = 1024 * 1024;
 
 bool isDirectMediaUrl(Uri uri) {
@@ -290,7 +286,7 @@ class MediaDownloadException implements Exception {
 }
 
 /// 3 Aşamalı Güvenlik Kalkanı İstisnası:
-/// Sunucudan video/audio yerine HTML/JSON/metin veya 1 MB altı sahte dosya
+/// Sunucudan video/audio yerine HTML/JSON/metin veya geçersiz küçük dosya
 /// döndüğünde fırlatılır; dosyanın cihaza yazılmasını ve video oynatıcıda
 /// PlatformException(VideoError, Source error) çökmesini kalıcı olarak engeller.
 class MediaVerificationException extends MediaDownloadException {
@@ -851,55 +847,56 @@ class MediaDownloader {
             timeout: timeout,
           );
 
-    // 2. Download audio stream
-    final audioFile = media.audioByteStreamProvider != null
-        ? await _downloadFromByteStream(
-            media.audioByteStreamProvider!(),
-            tempAudioName,
-            directory,
-            expectedSize: media.audioFileSizeInBytes,
-            onProgress: (received, total) {
-              audioReceived = received;
-              onProgress?.call(
-                videoReceived + audioReceived,
-                totalSize > 0 ? totalSize : null,
-              );
-            },
-            timeout: timeout,
-          )
-        : (media.audioUrl != null
-              ? await _downloadSingleStream(
-                  media.audioUrl!,
-                  tempAudioName,
-                  directory,
-                  headers: media.downloadHeaders,
-                  expectedSize: media.audioFileSizeInBytes,
-                  onProgress: (received, total) {
-                    audioReceived = received;
-                    onProgress?.call(
-                      videoReceived + audioReceived,
-                      totalSize > 0 ? totalSize : null,
-                    );
-                  },
-                  timeout: timeout,
-                )
-              : null);
-
-    if (audioFile == null) {
-      // Shipping the video-only stream produces a muted file, so treat a
-      // missing audio track as a failure instead of a successful download.
-      throw const MediaDownloadException(
-        'Video akışının sesi indirilemedi. Lütfen tekrar deneyin.',
-      );
-    }
-
-    // 3. Merge streams locally with FFmpeg on CPU
-    final finalFile = File(
-      '${directory.path}${Platform.pathSeparator}'
-      '${_uniqueFileName(directory, media.fileName)}',
-    );
-
+    File? audioFile;
     try {
+      // 2. Download audio stream
+      audioFile = media.audioByteStreamProvider != null
+          ? await _downloadFromByteStream(
+              media.audioByteStreamProvider!(),
+              tempAudioName,
+              directory,
+              expectedSize: media.audioFileSizeInBytes,
+              onProgress: (received, total) {
+                audioReceived = received;
+                onProgress?.call(
+                  videoReceived + audioReceived,
+                  totalSize > 0 ? totalSize : null,
+                );
+              },
+              timeout: timeout,
+            )
+          : (media.audioUrl != null
+                ? await _downloadSingleStream(
+                    media.audioUrl!,
+                    tempAudioName,
+                    directory,
+                    headers: media.downloadHeaders,
+                    expectedSize: media.audioFileSizeInBytes,
+                    onProgress: (received, total) {
+                      audioReceived = received;
+                      onProgress?.call(
+                        videoReceived + audioReceived,
+                        totalSize > 0 ? totalSize : null,
+                      );
+                    },
+                    timeout: timeout,
+                  )
+                : null);
+
+      if (audioFile == null) {
+        // Shipping the video-only stream produces a muted file, so treat a
+        // missing audio track as a failure instead of a successful download.
+        throw const MediaDownloadException(
+          'Video akışının sesi indirilemedi. Lütfen tekrar deneyin.',
+        );
+      }
+
+      // 3. Merge streams locally with FFmpeg on CPU
+      final finalFile = File(
+        '${directory.path}${Platform.pathSeparator}'
+        '${_uniqueFileName(directory, media.fileName)}',
+      );
+
       final merged = await LocalFFmpegService.instance.mergeVideoAndAudio(
         videoFile: videoFile,
         audioFile: audioFile,
@@ -910,11 +907,13 @@ class MediaDownloader {
       }
       return merged;
     } finally {
-      // Clean up temporary partial files
-      try {
-        if (await videoFile.exists()) await videoFile.delete();
-        if (await audioFile.exists()) await audioFile.delete();
-      } catch (_) {}
+      for (final temporaryFile in [videoFile, ?audioFile]) {
+        try {
+          if (await temporaryFile.exists()) await temporaryFile.delete();
+        } on FileSystemException catch (error) {
+          debugPrint('Geçici medya dosyası silinemedi: $error');
+        }
+      }
     }
   }
 
@@ -994,13 +993,6 @@ class MediaDownloader {
           await outputFile.delete();
         } catch (_) {}
       }
-      // Recovery: keep the untouched download with its REAL container
-      // extension (m4a/aac/opus). Renaming those bytes to .mp3 is what makes
-      // the saved track unplayable, so never do it.
-      if (await inputFile.exists()) {
-        await _publishToMediaStore(inputFile);
-        return inputFile;
-      }
       rethrow;
     }
   }
@@ -1046,6 +1038,28 @@ class MediaDownloader {
     if (received == 0) {
       if (await file.exists()) await file.delete();
       throw const MediaDownloadException('Boş dosya indirildi.');
+    }
+
+    final handle = await file.open();
+    late final String prefix;
+    try {
+      prefix = utf8
+          .decode(await handle.read(512), allowMalformed: true)
+          .trimLeft()
+          .toLowerCase();
+    } finally {
+      await handle.close();
+    }
+    if (prefix.startsWith('<!doctype html') ||
+        prefix.startsWith('<html') ||
+        prefix.startsWith('<head') ||
+        prefix.startsWith('<body')) {
+      await file.delete();
+      throw MediaVerificationException(
+        'Medya yerine erişim hata sayfası döndürüldü. Bağlantıyı ve erişim iznini kontrol edin.',
+        contentType: 'text/html',
+        contentLength: received,
+      );
     }
 
     return file;
@@ -1133,12 +1147,7 @@ class MediaDownloader {
       browserHeaders['Cookie'] = cookieHeader;
     }
 
-    // =========================================================================
-    // 3 AŞAMALI MUTLAK GÜVENLİK KALKANI:
-    // 1. AŞAMA: İNDİRME ÖNCESİ "HEAD RESPONSE" DENETİMİ
-    // 2. AŞAMA: DOSYA BOYUTU GÜVENLİK SİGORTASI (1 MB ALTI BLOKE)
-    // 3. AŞAMA: OTOMATİK TAMİR SİNYALİ (REMOTE CONFIG ENTEGRASYONU)
-    // =========================================================================
+    // Reject non-media HEAD responses before downloading.
     try {
       final headResponse = await _dio
           .head<dynamic>(
@@ -1206,58 +1215,13 @@ class MediaDownloader {
             isBotBlock: true,
           );
         }
-
-        // 2. AŞAMA DENETİMİ: Content-Length dosya boyutu güvenlik sigortası
-        // Gelen HTML hata sayfaları genellikle 2 KB - 50 KB arasıdır.
-        // Video için 1 MB, ses/MP3 ve fotoğraflar için 5 KB altı ise indirmeyi durdur.
-        final isAudioTarget =
-            targetFileName.toLowerCase().endsWith('.mp3') ||
-            targetFileName.toLowerCase().endsWith('.m4a') ||
-            targetFileName.toLowerCase().endsWith('.aac') ||
-            targetFileName.toLowerCase().endsWith('.wav');
-        final isImageTarget =
-            targetFileName.toLowerCase().endsWith('.jpg') ||
-            targetFileName.toLowerCase().endsWith('.jpeg') ||
-            targetFileName.toLowerCase().endsWith('.png') ||
-            targetFileName.toLowerCase().endsWith('.webp') ||
-            targetFileName.toLowerCase().endsWith('.gif');
-        final minAllowedBytes = (isAudioTarget || isImageTarget)
-            ? 5 * 1024
-            : kMinValidMediaBytes;
-
-        if (contentLengthVal != null &&
-            contentLengthVal > 0 &&
-            contentLengthVal < minAllowedBytes) {
-          if (await file.exists()) {
-            try {
-              await file.delete();
-            } catch (_) {}
-          }
-
-          // 3. AŞAMA: Remote Config'e gizli hata sinyali bildir
-          unawaited(
-            RemoteConfigService.instance.reportBotBlockSignal(
-              failedUrl: effectiveUri,
-              reason: 'Media size too small (<1MB): $contentLengthVal bytes',
-              contentType: contentTypeHeader,
-              contentLength: contentLengthVal,
-            ),
-          );
-
-          throw MediaVerificationException(
-            'Medya kaynağı çok küçük veya geçersiz, lütfen linki yenileyip tekrar deneyin',
-            contentType: contentTypeHeader,
-            contentLength: contentLengthVal,
-            isBotBlock: true,
-          );
-        }
       }
     } on MediaVerificationException {
       rethrow;
     } catch (headError) {
       // Sunucu HEAD isteğini desteklemiyorsa (405 Method Not Allowed / 403 vb.)
       // veya zaman aşımına uğradıysa logla ve doğrudan indirme aşamasına devam et.
-      // İndirme sonrasında dosya boyutu kontrolü 2. sigorta olarak çalışacaktır.
+      // İndirilen dosya ayrıca denetlenir.
       debugPrint('MediaDownloader HEAD denetim uyarısı: $headError');
     }
 
@@ -1282,45 +1246,7 @@ class MediaDownloader {
           .timeout(timeout);
 
       if (await file.exists()) {
-        final downloadedLength = await file.length();
-
-        // 2. AŞAMA POST-DOWNLOAD SİGORTASI: İndirilen dosya video için 1 MB, MP3/fotoğraf için 5 KB altındaysa veya HTML içeriyorsa sil
-        final isAudioTarget =
-            targetFileName.toLowerCase().endsWith('.mp3') ||
-            targetFileName.toLowerCase().endsWith('.m4a') ||
-            targetFileName.toLowerCase().endsWith('.aac') ||
-            targetFileName.toLowerCase().endsWith('.wav');
-        final isImageTarget =
-            targetFileName.toLowerCase().endsWith('.jpg') ||
-            targetFileName.toLowerCase().endsWith('.jpeg') ||
-            targetFileName.toLowerCase().endsWith('.png') ||
-            targetFileName.toLowerCase().endsWith('.webp') ||
-            targetFileName.toLowerCase().endsWith('.gif');
-        final minAllowedBytes = (isAudioTarget || isImageTarget)
-            ? 5 * 1024
-            : kMinValidMediaBytes;
-
-        if (downloadedLength < minAllowedBytes) {
-          try {
-            await file.delete();
-          } catch (_) {}
-
-          unawaited(
-            RemoteConfigService.instance.reportBotBlockSignal(
-              failedUrl: effectiveUri,
-              reason:
-                  'Downloaded file smaller than 1MB: $downloadedLength bytes',
-              contentLength: downloadedLength,
-            ),
-          );
-
-          throw MediaVerificationException(
-            'Medya kaynağı çok küçük veya geçersiz, lütfen linki yenileyip tekrar deneyin',
-            contentLength: downloadedLength,
-            isBotBlock: true,
-          );
-        }
-
+        await _verifyDownloadedFile(file, targetFileName);
         return file;
       }
     } on MediaVerificationException {
@@ -1404,44 +1330,59 @@ class MediaDownloader {
       throw const MediaDownloadException('Sunucu boş bir dosya döndürdü.');
     }
 
-    // 2. AŞAMA POST-DOWNLOAD SİGORTASI (HTTP Streaming için):
-    // İndirilen dosya video için 1 MB, ses/MP3 ve fotoğraf için 5 KB altındaysa veya HTML hata sayfasıysa sil ve kullanıcıyı uyar
-    final downloadedLength = await file.length();
-    final isAudioStreamTarget =
-        targetFileName.toLowerCase().endsWith('.mp3') ||
-        targetFileName.toLowerCase().endsWith('.m4a') ||
-        targetFileName.toLowerCase().endsWith('.aac') ||
-        targetFileName.toLowerCase().endsWith('.wav');
-    final isImageStreamTarget =
-        targetFileName.toLowerCase().endsWith('.jpg') ||
-        targetFileName.toLowerCase().endsWith('.jpeg') ||
-        targetFileName.toLowerCase().endsWith('.png') ||
-        targetFileName.toLowerCase().endsWith('.webp') ||
-        targetFileName.toLowerCase().endsWith('.gif');
-    final minStreamAllowedBytes = (isAudioStreamTarget || isImageStreamTarget)
-        ? 5 * 1024
-        : kMinValidMediaBytes;
+    await _verifyDownloadedFile(file, targetFileName);
+    return file;
+  }
 
-    if (downloadedLength < minStreamAllowedBytes) {
-      if (await file.exists()) {
-        await file.delete();
+  Future<void> _verifyDownloadedFile(File file, String fileName) async {
+    final length = await file.length();
+    final handle = await file.open();
+    late final List<int> bytes;
+    try {
+      bytes = await handle.read(512);
+    } finally {
+      await handle.close();
+    }
+    final text = utf8
+        .decode(bytes, allowMalformed: true)
+        .trimLeft()
+        .toLowerCase();
+    final isHtml =
+        text.startsWith('<!doctype html') ||
+        text.startsWith('<html') ||
+        text.startsWith('<head') ||
+        text.startsWith('<body');
+    final lowerName = fileName.toLowerCase();
+    final isAudioOrImage = RegExp(r'\.(mp3|m4a|aac|wav|jpg|jpeg|png|webp|gif)$')
+        .hasMatch(lowerName);
+    final minimum = isAudioOrImage ? 5 * 1024 : kMinValidMediaBytes;
+    bool startsWith(List<int> signature, [int offset = 0]) {
+      if (bytes.length < offset + signature.length) return false;
+      for (var i = 0; i < signature.length; i++) {
+        if (bytes[offset + i] != signature[i]) return false;
       }
-      unawaited(
-        RemoteConfigService.instance.reportBotBlockSignal(
-          failedUrl: effectiveUri,
-          reason:
-              'Streamed file smaller than minimum ($minStreamAllowedBytes): $downloadedLength bytes',
-          contentLength: downloadedLength,
-        ),
-      );
+      return true;
+    }
+
+    final knownMedia =
+        startsWith(ascii.encode('ftyp'), 4) ||
+        startsWith([0x1a, 0x45, 0xdf, 0xa3]) ||
+        startsWith(ascii.encode('OggS')) ||
+        startsWith(ascii.encode('ID3')) ||
+        startsWith(ascii.encode('RIFF')) ||
+        startsWith([0xff, 0xd8, 0xff]) ||
+        startsWith([0x89, 0x50, 0x4e, 0x47]) ||
+        startsWith(ascii.encode('GIF8')) ||
+        (bytes.length >= 2 && bytes[0] == 0xff && (bytes[1] & 0xe0) == 0xe0) ||
+        (bytes.length > 188 && bytes[0] == 0x47 && bytes[188] == 0x47);
+    if (isHtml || length == 0 || (length < minimum && !knownMedia)) {
+      await file.delete();
       throw MediaVerificationException(
         'Medya kaynağı çok küçük veya geçersiz, lütfen linki yenileyip tekrar deneyin',
-        contentLength: downloadedLength,
+        contentLength: length,
         isBotBlock: true,
       );
     }
-
-    return file;
   }
 
   /// Copies a finished download to the shared Downloads folder on Android and

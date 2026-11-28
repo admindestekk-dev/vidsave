@@ -9,6 +9,7 @@ import 'download_exception_handler.dart';
 import 'media_downloader.dart';
 import 'services/micro_toast.dart';
 import 'services/unified_download_engine.dart';
+import 'screens/in_app_media_browser_screen.dart';
 import 'l10n/l10n_extension.dart';
 import 'youtube_restriction.dart';
 
@@ -360,6 +361,7 @@ class _QuickDownloadDialogState extends State<QuickDownloadDialog> {
       _downloadSpeed = '0 MB/s';
     });
 
+    final rootNavigator = Navigator.of(context, rootNavigator: true);
     // Diyalogları Otomatik Kapat (Auto-Dismiss UI):
     // İndirme tetiklendiği salisede pencereyi otomatik kapat
     if (widget.autoDismissOnStart) {
@@ -384,6 +386,7 @@ class _QuickDownloadDialogState extends State<QuickDownloadDialog> {
         startTime: _enableTrimming ? _currentRangeValues.start : null,
         endTime: _enableTrimming ? _currentRangeValues.end : null,
         audioEffect: _selectedEffect,
+        allowInstagramBrowserFallback: kind == DownloadKind.video,
         onProgress: (received, total, progress, speed, status) {
           final pct = ((progress ?? 0) * 100).clamp(0.0, 100.0);
           widget.onDownloadProgress?.call(pct, speed);
@@ -414,6 +417,18 @@ class _QuickDownloadDialogState extends State<QuickDownloadDialog> {
       );
     } catch (e, stack) {
       debugPrint('QuickDownloadDialog download error: $e\n$stack');
+      if (rootNavigator.mounted &&
+          kind == DownloadKind.video &&
+          openInstagramBrowserFallback(rootNavigator.context, e, targetUrl)) {
+        if (mounted) {
+          setState(() {
+            _isDownloading = false;
+            _downloadProgress = 0.0;
+            _downloadSpeed = '0 MB/s';
+          });
+        }
+        return;
+      }
       widget.onDownloadFailed?.call(e.toString());
       if (!mounted) return;
 

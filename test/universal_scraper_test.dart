@@ -331,6 +331,26 @@ void main() {
       expect(result.fileName.endsWith('.mp4'), isTrue);
     });
 
+    test('X chooses a video rather than the first image from VxTwitter', () async {
+      final dio = Dio();
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (opts, handler) {
+        if (opts.uri.host == 'api.vxtwitter.com') {
+          handler.resolve(Response(requestOptions: opts, statusCode: 200, data: {
+            'mediaURLs': ['https://cdn.example/image.jpg', 'https://cdn.example/video.mp4'],
+            'media_extended': [
+              {'type': 'image', 'url': 'https://cdn.example/image.jpg'},
+              {'type': 'video', 'url': 'https://cdn.example/video.mp4'},
+            ],
+          }));
+        } else {
+          handler.reject(DioException(requestOptions: opts));
+        }
+      }));
+      final scraper = UniversalScraper(dioClient: dio);
+      final result = await scraper.extractTwitter(Uri.parse('https://x.com/user/status/123'));
+      expect(result.url.toString(), 'https://cdn.example/video.mp4');
+    });
+
     test(
       'Facebook HTML içindeki playable_url_quality_hd regexini çözer',
       () async {
@@ -502,7 +522,9 @@ void main() {
               Response(
                 requestOptions: opts,
                 statusCode: 200,
-                data: r'''
+                data: opts.uri.host == 'skyfire.vimeocdn.com'
+                    ? '#EXTM3U\n#EXTINF:4,\nsegment.m4s\n#EXT-X-ENDLIST'
+                    : r'''
                 <html>
                   <script>
                     window.playerConfig = {"request":{"files":{"hls":{"default_cdn":"fastly","cdns":{"fastly":{"url":"https://skyfire.vimeocdn.com/master.m3u8"}}}}}};
@@ -524,6 +546,39 @@ void main() {
       expect(result.byteStreamProvider, isNotNull);
       expect(result.fileName.endsWith('.mp4'), isTrue);
       expect(result.downloadHeaders['Referer'], equals('https://player.vimeo.com/'));
+    });
+
+    test('Vimeo HLS selects separate audio and preserves a signed master URL', () async {
+      final dio = Dio();
+      final requests = <Uri>[];
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (opts, handler) {
+        requests.add(opts.uri);
+        dynamic data;
+        if (opts.uri.host == 'player.vimeo.com') {
+          data = r'{"url":"https:\/\/skyfire.vimeocdn.com\/master.m3u8?exp=1\u0026sig=abc"}';
+        } else if (opts.uri.path == '/master.m3u8') {
+          data = '''
+#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",DEFAULT=YES,URI="audio.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=640x360,AUDIO="sound"
+video.m3u8
+''';
+        } else if (opts.uri.path == '/video.m3u8' || opts.uri.path == '/audio.m3u8') {
+          final name = opts.uri.path == '/video.m3u8' ? 'video' : 'audio';
+          data = '#EXTM3U\n#EXT-X-MAP:URI="$name-init.mp4"\n$name-segment.m4s\n';
+        } else {
+          data = <int>[opts.uri.path.contains('video') ? 1 : 2];
+        }
+        handler.resolve(Response(requestOptions: opts, statusCode: 200, data: data));
+      }));
+
+      final scraper = UniversalScraper(dioClient: dio);
+      final media = await scraper.extractVimeo(Uri.parse('https://vimeo.com/123456'));
+      expect(requests[1].queryParameters, {'exp': '1', 'sig': 'abc'});
+      expect(media.url.path, '/video.m3u8');
+      expect(media.audioUrl?.path, '/audio.m3u8');
+      expect(await media.byteStreamProvider!().toList(), [[1], [1]]);
+      expect(await media.audioByteStreamProvider!().toList(), [[2], [2]]);
     });
 
     test('Dailymotion metadata JSON formatını çözer', () async {
@@ -562,6 +617,58 @@ void main() {
       );
     });
 
+    test('Dailymotion selects and streams matching video and audio tracks', () async {
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            final path = options.uri.path;
+            dynamic data;
+            if (path.contains('/player/metadata/')) {
+              data = {
+                'qualities': {
+                  'auto': [
+                    {'url': 'https://cdn.example/master.m3u8'},
+                  ],
+                },
+              };
+            } else if (path == '/master.m3u8') {
+              data = '''
+#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",DEFAULT=YES,URI="sound.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=360x640,AUDIO="audio"
+low.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=720x1280,AUDIO="audio"
+video.m3u8
+''';
+            } else if (path == '/video.m3u8' || path == '/sound.m3u8') {
+              final name = path == '/video.m3u8' ? 'video' : 'sound';
+              data = '#EXTM3U\n#EXT-X-MAP:URI="$name-init.mp4"\n$name-segment.m4s\n';
+            } else {
+              data = <int>[path.contains('video') ? 1 : 2];
+            }
+            handler.resolve(Response(requestOptions: options, statusCode: 200, data: data));
+          },
+        ),
+      );
+      final scraper = UniversalScraper(dioClient: dio);
+      final result = await scraper.extractDailymotion(
+        Uri.parse('https://www.dailymotion.com/video/x8mock'),
+      );
+
+      expect(result.url.path, '/video.m3u8');
+      expect(result.audioUrl?.path, '/sound.m3u8');
+      expect(await result.byteStreamProvider!().toList(), [[1], [1]]);
+      expect(await result.audioByteStreamProvider!().toList(), [[2], [2]]);
+
+      final audio = await scraper.resolve(
+        Uri.parse('https://www.dailymotion.com/video/x8mock'),
+        DownloadKind.audio,
+      );
+      expect(audio.audioByteStreamProvider, isNull);
+      expect(await audio.byteStreamProvider!().toList(), [[2], [2]]);
+    });
+
     test('Instagram reel köprü çözümleyici ile og:video ve doğrudan CDN mp4 adresini çözer', () async {
       final dio = Dio();
       dio.interceptors.add(
@@ -585,8 +692,10 @@ void main() {
                   ''',
                 ),
               );
+            } else if (opts.uri.host == 'scontent.cdninstagram.com') {
+              handler.resolve(Response(requestOptions: opts, statusCode: 200));
             } else {
-              handler.next(opts);
+              handler.reject(DioException(requestOptions: opts));
             }
           },
         ),
@@ -604,6 +713,22 @@ void main() {
       expect(result.fileName.contains('TEST_SHORTCODE'), isTrue);
       expect(result.fileName.endsWith('.mp4'), isTrue);
       expect(result.downloadHeaders['Referer'], 'https://www.instagram.com/');
+    });
+
+    test('Instagram video does not return a thumbnail from an earlier bridge', () async {
+      final dio = Dio();
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (opts, handler) {
+        final html = opts.uri.host == 'eeinstagram.com'
+            ? '<meta property="og:image" content="https://cdn.example/thumbnail.jpg">'
+            : '<meta property="og:video" content="https://cdn.example/clip.mp4">';
+        handler.resolve(Response(requestOptions: opts, statusCode: 200, data: html));
+      }));
+      final scraper = UniversalScraper(dioClient: dio);
+      final source = Uri.parse('https://www.instagram.com/reel/TEST_SHORTCODE/');
+      final video = await scraper.extractInstagram(source);
+      final photo = await scraper.extractInstagram(source, kind: DownloadKind.photo);
+      expect(video.url.toString(), 'https://cdn.example/clip.mp4');
+      expect(photo.url.toString(), 'https://cdn.example/thumbnail.jpg');
     });
 
     test(
@@ -864,7 +989,7 @@ void main() {
                 ),
               );
             } else {
-              handler.next(opts);
+              handler.reject(DioException(requestOptions: opts));
             }
           },
         ),
@@ -882,7 +1007,7 @@ void main() {
       RemoteConfigService.instance.clearOverrides();
     });
 
-    test('3 Aşamalı Güvenlik Kalkanı: HEAD yanıtında dosya boyutu 1 MB altı (<1024*1024) tespit edildiğinde yedek hat devreye girer', () async {
+    test('small videos are not rejected by HEAD size alone', () async {
       final dio = Dio();
       final scraper = UniversalScraper(dioClient: dio);
 
@@ -936,8 +1061,7 @@ void main() {
         DownloadKind.video,
       );
 
-      expect(result.url.toString(), 'https://storage.vidsave.fake/videos/python_repaired_size.mp4');
-      expect(result.fileName, contains('Onarilmis Boyut Guvenli Video'));
+      expect(result.url.toString(), 'https://instagram.com/cdn/tiny_video.mp4');
 
       RemoteConfigService.instance.clearOverrides();
     });

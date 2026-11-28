@@ -85,6 +85,11 @@ class UnifiedDownloadEngine {
           qualities: qualities,
         );
       } catch (e) {
+        if (kind == DownloadKind.video &&
+            e is ApiException &&
+            e.code == 'INSTAGRAM_LOGIN_REQUIRED') {
+          rethrow;
+        }
         debugPrint(
           'UnifiedDownloadEngine: Sunucu önizlemesi yapılamadı ($e), yedek motora geçiliyor...',
         );
@@ -127,6 +132,7 @@ class UnifiedDownloadEngine {
     bool showSystemNotifications = true,
     bool countForInterstitial = true,
     bool showInterstitialOnCompletion = true,
+    bool allowInstagramBrowserFallback = false,
   }) async {
     final extractedUrl = ClipboardAutoDownloadService.extractUrl(rawUrl);
     final urlToDownload = (extractedUrl != null && extractedUrl.isNotEmpty)
@@ -194,6 +200,11 @@ class UnifiedDownloadEngine {
             type: normalizedType,
           );
         } catch (serverErr) {
+          if (allowInstagramBrowserFallback &&
+              serverErr is ApiException &&
+              serverErr.code == 'INSTAGRAM_LOGIN_REQUIRED') {
+            rethrow;
+          }
           debugPrint(
             'UnifiedDownloadEngine: Sunucu analizi yapılamadı ($serverErr), cihaz içi lokal motora geçiliyor...',
           );
@@ -350,13 +361,10 @@ class UnifiedDownloadEngine {
                   .split(Platform.pathSeparator)
                   .last;
             } catch (convErr) {
-              // Keep the untouched download with its real container (m4a/aac/
-              // opus). Renaming those bytes to .mp3 produces a track that most
-              // players refuse to play.
               debugPrint(
-                'UnifiedDownloadEngine Stage 1 MP3 conversion failed, keeping '
-                'the original container: $convErr',
+                'UnifiedDownloadEngine Stage 1 MP3 conversion failed: $convErr',
               );
+              rethrow;
             }
           }
 
@@ -561,11 +569,10 @@ class UnifiedDownloadEngine {
           }
           targetDownloadedFile = converted;
         } catch (convErr) {
-          // As in stage 1: never fake an .mp3 extension, keep the real file.
           debugPrint(
-            'UnifiedDownloadEngine Stage 2 MP3 conversion failed, keeping the '
-            'original container: $convErr',
+            'UnifiedDownloadEngine Stage 2 MP3 conversion failed: $convErr',
           );
+          rethrow;
         }
       }
 
@@ -621,7 +628,10 @@ class UnifiedDownloadEngine {
     } catch (e) {
       DownloadManager.instance.failTask(taskId);
       debugPrint('UnifiedDownloadEngine download hatası: $e');
-      if (showSystemNotifications) {
+      if (showSystemNotifications &&
+          !(allowInstagramBrowserFallback &&
+              e is ApiException &&
+              e.code == 'INSTAGRAM_LOGIN_REQUIRED')) {
         unawaited(
           notifService.showError(
             id: notificationId,

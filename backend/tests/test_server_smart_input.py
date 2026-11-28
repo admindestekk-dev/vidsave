@@ -217,11 +217,23 @@ class PlatformSpecificTests(unittest.TestCase):
         self.assertIn("Origin:https://tiktok.com", args)
         self.assertIn("Sec-Fetch-Mode:cors", args)
         self.assertIn("Sec-Fetch-Site:same-site", args)
-        self.assertIn("tiktok:web_search=", args)
+        self.assertIn("tiktok:app_info=", args)
+
+    def test_tiktok_extractor_args_are_understood_by_ytdlp(self):
+        import yt_dlp
+        from yt_dlp.extractor.tiktok import TikTokIE
+
+        args = server._base_args(source_url="https://vt.tiktok.com/short")
+        options = yt_dlp.parse_options(args[len(server._ytdlp_prefix()):]).ydl_opts
+        extractor = TikTokIE(yt_dlp.YoutubeDL(options))
+        self.assertEqual(extractor._KNOWN_APP_INFO, [""])
+        self.assertNotIn("tiktok:app_info=", server._base_args(
+            source_url="https://example.com/video"
+        ))
 
     def test_ydl_opts_tiktok_configuration(self):
         self.assertIn("tiktok", server.ydl_opts["extractor_args"])
-        self.assertEqual(server.ydl_opts["extractor_args"]["tiktok"], {"web_search": [""]})
+        self.assertEqual(server.ydl_opts["extractor_args"]["tiktok"], {"app_info": [""]})
         headers = server.ydl_opts["http_headers"]
         self.assertEqual(headers["User-Agent"], server.TIKTOK_UA)
         self.assertEqual(headers["Referer"], "https://tiktok.com")

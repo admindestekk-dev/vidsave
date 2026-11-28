@@ -6,6 +6,7 @@ import 'package:http/testing.dart';
 import 'package:vid_downloader_app/backend_media_resolver.dart';
 import 'package:vid_downloader_app/backend_settings.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
+import 'package:vid_downloader_app/services/api_service.dart';
 
 void main() {
   group('BackendSettings', () {
@@ -48,6 +49,35 @@ void main() {
       baseUrl: 'https://vidsave.example',
       apiKey: 'secret',
     );
+
+    test('preserves the Instagram login code from resolve responses', () async {
+      for (final status in [200, 422]) {
+        final client = MockClient((request) async => http.Response(
+          jsonEncode({
+            'status': 'error',
+            'error': 'Instagram oturumu gerekli.',
+            'error_code': 'INSTAGRAM_LOGIN_REQUIRED',
+          }),
+          status,
+        ));
+        final resolver = BackendMediaResolver(
+          settingsStore: _MemoryBackendSettingsStore(settings),
+          client: client,
+        );
+        await expectLater(
+          resolver.resolve(
+            Uri.parse('https://instagram.com/reel/abc/'),
+            DownloadKind.video,
+          ),
+          throwsA(isA<ApiException>().having(
+            (error) => error.code,
+            'code',
+            'INSTAGRAM_LOGIN_REQUIRED',
+          )),
+        );
+        client.close();
+      }
+    });
 
     test(
       'posts kind and API key then resolves the relative download URL',

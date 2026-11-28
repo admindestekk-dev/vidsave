@@ -19,6 +19,8 @@ import 'downloads_screen.dart';
 import 'services/api_service.dart';
 import 'services/micro_toast.dart';
 import 'services/unified_download_engine.dart';
+import 'screens/in_app_media_browser_screen.dart';
+import 'social_webview_policy.dart';
 import 'widgets/pro_server_reward_card.dart';
 import 'app_localizations.dart';
 import 'l10n/l10n_extension.dart';
@@ -718,6 +720,15 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
       return;
     }
 
+    final cleanedUrl = evrenselTemizUrl(rawUrl);
+    if (hasSocialWebHost(cleanedUrl) &&
+        normalizeSocialWebUrl(cleanedUrl) == null) {
+      setState(() {
+        _errorMessage = 'Geçerli ve güvenli bir platform bağlantısı girin.';
+      });
+      return;
+    }
+
     setState(() {
       _errorMessage = null;
     });
@@ -744,6 +755,16 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
       await AdmobService.instance.showRewardedAdOrBypass(
         onRewardEarned: () async {
           if (!mounted) return;
+          if (openSocialBrowserDownload(
+            context,
+            cleanedUrl,
+            kind: type.toLowerCase() == 'mp3' || type.toLowerCase() == 'audio'
+                ? DownloadKind.audio
+                : DownloadKind.video,
+            applyWatermark: applyWatermark,
+          )) {
+            return;
+          }
           await _executeServerDownload(
             rawUrl,
             type,
@@ -815,6 +836,21 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
         );
       }
     } catch (analyzeErr) {
+      if (mounted &&
+          normalizedType == 'video' &&
+          openInstagramBrowserFallback(
+            context,
+            analyzeErr,
+            rawUrl,
+            applyWatermark: applyWatermark,
+          )) {
+        setState(() {
+          _isAnalyzing = false;
+          _isDownloading = false;
+          _statusMessage = '';
+        });
+        return;
+      }
       debugPrint('QuickDownloadWindow analiz ön denemesi: $analyzeErr');
     }
 
@@ -822,6 +858,7 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
 
     // Diyalogları Otomatik Kapat (Auto-Dismiss UI):
     // İndirme tetiklendiği anda açık modal/pop-up diyalogunu derhal kapat
+    final rootNavigator = Navigator.of(context, rootNavigator: true);
     if (widget.autoDismissOnStart && Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     }
@@ -856,6 +893,7 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
         type: type,
         preferredTitle: _videoTitle,
         applyWatermark: applyWatermark,
+        allowInstagramBrowserFallback: normalizedType == 'video',
         onProgress: (received, total, progress, speed, status) {
           if (!mounted) return;
           setState(() {
@@ -905,6 +943,23 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
     } catch (e) {
       debugPrint('QuickDownloadWindow download error: $e');
 
+      if (rootNavigator.mounted &&
+          normalizedType == 'video' &&
+          openInstagramBrowserFallback(
+            rootNavigator.context,
+            e,
+            rawUrl,
+            applyWatermark: applyWatermark,
+          )) {
+        if (mounted) {
+          setState(() {
+            _isAnalyzing = false;
+            _isDownloading = false;
+            _statusMessage = '';
+          });
+        }
+        return;
+      }
       if (!mounted) return;
 
       final friendlyMsg = DownloadExceptionHandler.getFriendlyMessage(

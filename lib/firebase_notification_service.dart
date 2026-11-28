@@ -43,7 +43,7 @@ class FirebaseNotificationService {
   static final FirebaseNotificationService instance =
       FirebaseNotificationService._();
 
-  final FirebaseMessaging _fcm = FirebaseMessaging.instance;
+  late final FirebaseMessaging _fcm = FirebaseMessaging.instance;
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
 
@@ -66,9 +66,7 @@ class FirebaseNotificationService {
 
     try {
       // 1. Firebase Core güvencesi
-      try {
-        await Firebase.initializeApp();
-      } catch (_) {}
+      await Firebase.initializeApp();
 
       // 2. Arka plan FCM yöneticisi kaydı
       FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);

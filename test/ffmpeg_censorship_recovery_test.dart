@@ -1,19 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:vid_downloader_app/admob_service.dart';
 import 'package:vid_downloader_app/download_exception_handler.dart';
-import 'package:vid_downloader_app/home_screen.dart';
+import 'package:vid_downloader_app/media_downloader.dart';
 
 void main() {
-  setUp(() {
-    SharedPreferences.setMockInitialValues({});
-    AdmobService.instance.disableAdsForTesting = true;
-  });
   group('FFmpeg ve Platform Sansür / Siber Kalkan Testleri', () {
-    test('DownloadExceptionHandler FFmpeg rc: 1 ve rate limit hatalarını kurumsal metinle sansürler', () {
-      const corporateMessage =
-          'Yasal kısıtlamalar ve telif hakları politikaları gereği, ilgili platforma ait medyaların indirilmesi kısıtlanmıştır. VidSave; TikTok, Instagram ve Facebook platformlarında Pro bulut gücüyle 7/24 hizmet sunmaya devam etmektedir.';
+    test('Vimeo network failures are not reported as legal restrictions', () {
+      const error = MediaDownloadException(
+        'İndirme yarıda kaldı: Failed host lookup: vod-adaptive-ak.vimeocdn.com',
+      );
+      expect(
+        DownloadExceptionHandler.getFriendlyMessage(error, null),
+        error.message,
+      );
+    });
+
+    test('DownloadExceptionHandler distinguishes processing and access errors', () {
+      const processingMessage =
+          'Medya işlenemedi veya dönüştürülemedi. Lütfen tekrar deneyin.';
+      const accessMessage =
+          'Platform erişimi geçici olarak kısıtladı. Lütfen daha sonra tekrar deneyin.';
 
       final ffmpegErr = Exception(
         'FFmpeg MP3 dönüştürme başarısız oldu (rc: 1). failTrace output',
@@ -25,43 +31,45 @@ void main() {
 
       expect(
         DownloadExceptionHandler.getFriendlyMessage(ffmpegErr, null),
-        corporateMessage,
+        processingMessage,
       );
       expect(
         DownloadExceptionHandler.getFriendlyMessage(rateLimitErr, null),
-        corporateMessage,
+        accessMessage,
       );
       expect(
         DownloadExceptionHandler.getFriendlyMessage(botErr, null),
-        corporateMessage,
+        accessMessage,
       );
     });
 
     testWidgets(
-      'QuickDownloadWindow hata aldığında ekrana teknik FFmpeg logu yerine kurumsal metin yansıtır',
+      'hata bildiriminde teknik FFmpeg logu yerine kullanıcı mesajı gösterilir',
       (tester) async {
-        const corporateMessage =
-            'Yasal kısıtlamalar ve telif hakları politikaları gereği, ilgili platforma ait medyaların indirilmesi kısıtlanmıştır. VidSave; TikTok, Instagram ve Facebook platformlarında Pro bulut gücüyle 7/24 hizmet sunmaya devam etmektedir.';
+        const processingMessage =
+            'Medya işlenemedi veya dönüştürülemedi. Lütfen tekrar deneyin.';
 
         await tester.pumpWidget(
-          const MaterialApp(
+          MaterialApp(
             home: Scaffold(
-              body: QuickDownloadWindow(
-                initialUrl: 'https://vimeo.com/invalid_or_failing_video',
+              body: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => DownloadExceptionHandler.showErrorSnackBar(
+                    context,
+                    Exception('FFmpeg MP3 dönüştürme başarısız oldu (rc: 1)'),
+                  ),
+                  child: const Text('Hata göster'),
+                ),
               ),
             ),
           ),
         );
 
-        expect(find.byType(QuickDownloadWindow), findsOneWidget);
-        // Butona tıklayıp hata akışını tetikle
-        final mp3Button = find.text('MP3 İndir');
-        expect(mp3Button, findsOneWidget);
-        await tester.tap(mp3Button);
-        await tester.pumpAndSettle();
+        await tester.tap(find.text('Hata göster'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
 
-        // Ekranda veya SnackBar'da sansürlenmiş kurumsal metin aranır, teknik FFmpeg logu kesinlikle bulunmaz
-        expect(find.text(corporateMessage), findsAtLeastNWidgets(1));
+        expect(find.text(processingMessage), findsAtLeastNWidgets(1));
         expect(find.textContaining('rc: 1'), findsNothing);
         expect(find.textContaining('FFmpeg'), findsNothing);
       },

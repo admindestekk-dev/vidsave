@@ -41,24 +41,20 @@ const Map<String, String> kUniversalDefaultHeaders = {
 String evrenselTemizUrlShield(String hamUrl) {
   if (hamUrl.trim().isEmpty) return '';
 
-  final raw = hamUrl.trim();
+  final raw = hamUrl.trim()
+      .replaceAll('&amp;', '&')
+      .replaceAll(r'\u0026', '&')
+      .replaceAll(r'\u002F', '/')
+      .replaceAll(r'\u002f', '/')
+      .replaceAll(r'\/', '/');
   final urlMatch =
-      RegExp(r'https?://[^\s<>"{}|\\^~\[\]`]+').firstMatch(raw);
+      RegExp(r'https?://[^\s<>"{}|\\^\[\]`]+').firstMatch(raw);
   var link = (urlMatch != null ? urlMatch.group(0)! : raw)
       .replaceAll('"', '')
       .replaceAll("'", '')
       .trim();
 
-  // 2. HTML kaçışları (&amp;)
-  link = link.replaceAll('&amp;', '&');
-
-  // 3. \u0026, \u002F, \/, \\ ters eğik çizgi ve Unicode kaçışlarını düzelt
-  link = link
-      .replaceAll(r'\u0026', '&')
-      .replaceAll(r'\u002F', '/')
-      .replaceAll(r'\u002f', '/')
-      .replaceAll(r'\/', '/')
-      .replaceAll(r'\', '/');
+  link = link.replaceAll(r'\', '/');
 
   // 4. Hatalı kırpılma sonucu metin olarak kalmış "u002F" veya "u002f" kalıntılarını temizle
   link = link.replaceAll(RegExp(r'u002f', caseSensitive: false), '/');
@@ -816,9 +812,30 @@ class UniversalScraper {
           );
           final data = vxRes.data;
           if (data != null) {
-            final mediaList = data['mediaURLs'] as List<dynamic>?;
-            if (mediaList != null && mediaList.isNotEmpty) {
-              final videoUrl = mediaList.first.toString();
+            final extended = data['media_extended'];
+            String? videoUrl;
+            if (extended is List) {
+              for (final item in extended) {
+                if (item is Map &&
+                    (item['type'] == 'video' || item['type'] == 'gif') &&
+                    item['url'] is String &&
+                    (item['url'] as String).isNotEmpty) {
+                  videoUrl = item['url'] as String;
+                  break;
+                }
+              }
+            }
+            final mediaList = data['mediaURLs'];
+            if (videoUrl == null && mediaList is List) {
+              for (final item in mediaList) {
+                if (item is String &&
+                    (Uri.tryParse(item)?.path.toLowerCase().endsWith('.mp4') ?? false)) {
+                  videoUrl = item;
+                  break;
+                }
+              }
+            }
+            if (videoUrl != null) {
               final cleanUrl = evrenselTemizUrlShield(videoUrl);
               return ResolvedMedia(
                 url: Uri.parse(cleanUrl),
@@ -927,7 +944,10 @@ class UniversalScraper {
 
   /// E) INSTAGRAM: eeinstagram / vxinstagram yüksek hızlı CDN köprüleri
   /// ve CookieManager oturum çerezleri üzerinden videoları ve fotoğrafları çözer.
-  Future<ResolvedMedia> extractInstagram(Uri source) async {
+  Future<ResolvedMedia> extractInstagram(
+    Uri source, {
+    DownloadKind kind = DownloadKind.video,
+  }) async {
     try {
       final sourceStr = source.toString();
       final shortcodeMatch = RegExp(
@@ -967,31 +987,14 @@ class UniversalScraper {
                   r'''<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:video(?::secure_url)?["']''',
                 ).firstMatch(html);
 
-            if (videoMatch != null) {
+            if (videoMatch != null && kind != DownloadKind.photo) {
               var videoUrl = videoMatch.group(1)!;
               if (videoUrl.startsWith('/')) {
                 final bridgeUri = Uri.parse(bridgeUrl);
                 videoUrl = '${bridgeUri.scheme}://${bridgeUri.host}$videoUrl';
               }
 
-              // Doğrudan CDN yönlendirmesini al (varsa)
-              String directVideoUrl = videoUrl;
-              try {
-                final locRes = await _dio.get<dynamic>(
-                  videoUrl,
-                  options: Options(
-                    followRedirects: false,
-                    validateStatus: (status) => status != null && status < 400,
-                    headers: {'User-Agent': kUniversalMobileUserAgent},
-                  ),
-                );
-                final location = locRes.headers.value('location');
-                if (location != null && location.isNotEmpty) {
-                  directVideoUrl = location;
-                }
-              } catch (_) {}
-
-              final cleanUrl = evrenselTemizUrlShield(directVideoUrl);
+              final cleanUrl = evrenselTemizUrlShield(videoUrl);
               return ResolvedMedia(
                 url: Uri.parse(cleanUrl),
                 fileName:
@@ -1010,7 +1013,7 @@ class UniversalScraper {
                   r'''<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']''',
                 ).firstMatch(html);
 
-            if (imageMatch != null) {
+            if (imageMatch != null && kind == DownloadKind.photo) {
               var imageUrl = imageMatch.group(1)!;
               if (imageUrl.startsWith('/')) {
                 final bridgeUri = Uri.parse(bridgeUrl);
@@ -1053,7 +1056,7 @@ class UniversalScraper {
         RegExp(r'"video_url":\s*"([^"]+)"'),
       ]);
 
-      for (final pattern in igPatterns) {
+      for (final pattern in kind == DownloadKind.photo ? <RegExp>[] : igPatterns) {
         final match = pattern.firstMatch(html);
         if (match != null) {
           final rawUrl = (match.groupCount >= 1 ? match.group(1) : null) ?? match.group(0)!;
@@ -1074,7 +1077,7 @@ class UniversalScraper {
       // 3. Instagram Fotoğraf (og:image) Desteği
       final ogImage = RegExp(r'<meta\s+property="og:image"\s+content="([^"]+)"')
           .firstMatch(html);
-      if (ogImage != null) {
+      if (ogImage != null && kind == DownloadKind.photo) {
         final cleanUrl = evrenselTemizUrlShield(ogImage.group(1)!);
         return ResolvedMedia(
           url: Uri.parse(cleanUrl),
@@ -1087,7 +1090,7 @@ class UniversalScraper {
       }
 
       throw const MediaResolverException(
-        'Instagram medya URL\'si korumalı veya oturum çerezi gerektiriyor. Bu videoyu Web Tarayıcısı sekmesinden Instagram\'a giriş yaparak doğrudan ve hatasız indirebilirsiniz.',
+        'Instagram medyasına erişilemedi. Bağlantının ve hesabınızın erişim iznini kontrol edin.',
       );
     } catch (e) {
       if (e is MediaResolverException) rethrow;
@@ -1316,13 +1319,14 @@ class UniversalScraper {
 
           // 4. HLS (.m3u8) veya Master JSON Akışı Adayı: Progressive MP4 yoksa akış yayınını MP4 olarak akıt
           // Not: DRM korumalı (cbcs, cenc) akışlar hariç tutulur
+          final hlsText = hamMetin.replaceAll(r'\/', '/');
           final hlsPatterns = [
             RegExp(r'"url":\s*"(https://[^"]*(?:skyfire|vimeocdn|akfire|fastly)[^"]*\.m3u8[^"]*)"'),
             RegExp(r'"default_cdn":\s*"[^"]*",.*?"url":\s*"(https://[^"]+\.m3u8[^"]*)"'),
             RegExp(r'"avc_url":\s*"(https://[^"]+\.m3u8[^"]*)"'),
           ];
           for (final pattern in hlsPatterns) {
-            for (final match in pattern.allMatches(hamMetin)) {
+            for (final match in pattern.allMatches(hlsText)) {
               final rawHls = match.group(1);
               if (rawHls != null && rawHls.isNotEmpty) {
                 var cleanHlsUrl = evrenselTemizUrlShield(rawHls)
@@ -1333,27 +1337,33 @@ class UniversalScraper {
                 if (cleanHlsUrl.contains('/drm/')) continue; // Şifreli DRM akışlarını geç
                 final fileSuffix = videoId ?? DateTime.now().millisecondsSinceEpoch.toString();
 
-                // Eğer master.json endpoint'i türetilebiliyorsa Vimeo fMP4 doğrudan akışını kullan
-                final canUseMasterJson = cleanHlsUrl.contains('/playlist.m3u8') || cleanHlsUrl.contains('/master.m3u8');
-                final streamProvider = canUseMasterJson
-                    ? () => _streamVimeoMasterJson(cleanHlsUrl)
-                    : () => _streamHlsSegments(
-                        cleanHlsUrl,
-                        customHeaders: {
-                          'User-Agent': kUniversalDesktopUserAgent,
-                          'Referer': 'https://player.vimeo.com/',
-                          'Origin': 'https://player.vimeo.com',
-                        },
-                      );
+                const headers = {
+                  'User-Agent': kUniversalDesktopUserAgent,
+                  'Referer': 'https://player.vimeo.com/',
+                  'Origin': 'https://player.vimeo.com',
+                };
+                final playlists = await _selectHlsPlaylists(
+                  Uri.parse(cleanHlsUrl),
+                  headers,
+                );
 
                 return ResolvedMedia(
-                  url: Uri.parse(cleanHlsUrl),
+                  url: playlists.video,
                   fileName: 'vimeo_${fileSuffix}_${DateTime.now().millisecondsSinceEpoch}.mp4',
-                  downloadHeaders: {
-                    'Referer': 'https://player.vimeo.com/',
-                    'User-Agent': kUniversalDesktopUserAgent,
-                  },
-                  byteStreamProvider: streamProvider,
+                  downloadHeaders: headers,
+                  audioUrl: playlists.audio,
+                  byteStreamProvider: () => _streamHlsSegments(
+                    playlists.video.toString(),
+                    customHeaders: headers,
+                    mediaPlaylist: true,
+                  ),
+                  audioByteStreamProvider: playlists.audio == null
+                      ? null
+                      : () => _streamHlsSegments(
+                          playlists.audio.toString(),
+                          customHeaders: headers,
+                          mediaPlaylist: true,
+                        ),
                 );
               }
             }
@@ -1395,21 +1405,40 @@ class UniversalScraper {
             final streamUrl = autoStreams.first['url']?.toString();
             if (streamUrl != null && streamUrl.isNotEmpty) {
               final cleanUrl = evrenselTemizUrlShield(streamUrl);
+              final streamUri = Uri.parse(cleanUrl);
+              const headers = {
+                'User-Agent': 'okhttp/4.9.2',
+                'Referer': 'https://www.dailymotion.com/',
+                'Origin': 'https://www.dailymotion.com',
+              };
+              if (!streamUri.path.toLowerCase().endsWith('.m3u8')) {
+                return ResolvedMedia(
+                  url: streamUri,
+                  fileName: 'dailymotion_$videoId.mp4',
+                  downloadHeaders: headers,
+                );
+              }
+              final playlists = await _selectHlsPlaylists(
+                streamUri,
+                headers,
+              );
               return ResolvedMedia(
-                url: Uri.parse(cleanUrl),
+                url: playlists.video,
                 fileName: 'dailymotion_$videoId.mp4',
-                downloadHeaders: {
-                  'Referer': 'https://www.dailymotion.com/',
-                  'User-Agent': 'okhttp/4.9.2',
-                },
+                downloadHeaders: headers,
+                audioUrl: playlists.audio,
                 byteStreamProvider: () => _streamHlsSegments(
-                  cleanUrl,
-                  customHeaders: {
-                    'User-Agent': 'okhttp/4.9.2',
-                    'Referer': 'https://www.dailymotion.com/',
-                    'Origin': 'https://www.dailymotion.com',
-                  },
+                  playlists.video.toString(),
+                  customHeaders: headers,
+                  mediaPlaylist: true,
                 ),
+                audioByteStreamProvider: playlists.audio == null
+                    ? null
+                    : () => _streamHlsSegments(
+                        playlists.audio.toString(),
+                        customHeaders: headers,
+                        mediaPlaylist: true,
+                      ),
               );
             }
           }
@@ -1441,10 +1470,89 @@ class UniversalScraper {
     }
   }
 
+  Future<({Uri video, Uri? audio})> _selectHlsPlaylists(
+    Uri master,
+    Map<String, String> headers,
+  ) async {
+    final response = await _dio.get<String>(
+      master.toString(),
+      options: Options(
+        headers: headers,
+        extra: {'no_cookie': true},
+        validateStatus: (status) => status != null && status >= 200 && status < 300,
+      ),
+    );
+    final playlist = response.data ?? '';
+    if (response.statusCode == null || response.statusCode! < 200 ||
+        response.statusCode! >= 300 || !playlist.trimLeft().startsWith('#EXTM3U')) {
+      throw const MediaResolverException('Video oynatma listesi okunamadı.');
+    }
+    final lines = playlist.split('\n');
+    final variants = <({Uri uri, String info, int pixels, int bandwidth})>[];
+    String? info;
+    for (final line in lines) {
+      final text = line.trim();
+      if (text.startsWith('#EXT-X-STREAM-INF:')) {
+        info = text;
+      } else if (info != null && text.isNotEmpty && !text.startsWith('#')) {
+        final resolution = RegExp(r'RESOLUTION=(\d+)x(\d+)').firstMatch(info);
+        final bandwidth = RegExp(r'(?:^|,)BANDWIDTH=(\d+)')
+            .firstMatch(info.substring('#EXT-X-STREAM-INF:'.length));
+        variants.add((
+          uri: master.resolve(text),
+          info: info,
+          pixels: resolution == null
+              ? 0
+              : int.parse(resolution.group(1)!) * int.parse(resolution.group(2)!),
+          bandwidth: int.tryParse(bandwidth?.group(1) ?? '') ?? 0,
+        ));
+        info = null;
+      }
+    }
+    if (variants.isEmpty) return (video: master, audio: null);
+    variants.sort((a, b) {
+      final resolutionOrder = b.pixels.compareTo(a.pixels);
+      return resolutionOrder != 0
+          ? resolutionOrder
+          : b.bandwidth.compareTo(a.bandwidth);
+    });
+    final selected = variants.first;
+    final group = RegExp(r'(?:^|,)AUDIO="([^"]+)"')
+        .firstMatch(selected.info.substring('#EXT-X-STREAM-INF:'.length))
+        ?.group(1);
+    if (group == null) return (video: selected.uri, audio: null);
+
+    final audioTracks = lines.map((line) => line.trim()).where((line) {
+      if (!line.startsWith('#EXT-X-MEDIA:')) return false;
+      final attributes = line.substring('#EXT-X-MEDIA:'.length);
+      return RegExp(r'(?:^|,)TYPE=AUDIO(?:,|$)').hasMatch(attributes) &&
+          RegExp(r'(?:^|,)GROUP-ID="([^"]+)"')
+                  .firstMatch(attributes)
+                  ?.group(1) ==
+              group;
+    }).toList();
+    if (audioTracks.isEmpty) {
+      throw const MediaResolverException('Video ses akışı bulunamadı.');
+    }
+    final track = audioTracks.firstWhere(
+      (line) => RegExp(r'(?:^|,)DEFAULT=YES(?:,|$)')
+          .hasMatch(line.substring('#EXT-X-MEDIA:'.length)),
+      orElse: () => audioTracks.first,
+    );
+    final audioPath = RegExp(r'(?:^|,)URI="([^"]+)"')
+        .firstMatch(track.substring('#EXT-X-MEDIA:'.length))
+        ?.group(1);
+    return (
+      video: selected.uri,
+      audio: audioPath == null ? null : master.resolve(audioPath),
+    );
+  }
+
   /// HLS (.m3u8) yayınını parça parça çekip birleşik mp4 bayt akışı olarak sunar.
   Stream<List<int>> _streamHlsSegments(
     String masterM3u8Url, {
     Map<String, String>? customHeaders,
+    bool mediaPlaylist = false,
   }) async* {
     final masterUri = Uri.parse(masterM3u8Url);
     final headers = customHeaders ?? {
@@ -1455,8 +1563,17 @@ class UniversalScraper {
 
     final masterRes = await _dio.get<String>(
       masterM3u8Url,
-      options: Options(headers: headers, extra: {'no_cookie': true}),
+      options: Options(
+        headers: headers,
+        extra: {'no_cookie': true},
+        validateStatus: (status) => status != null && status >= 200 && status < 300,
+      ),
     );
+    if (masterRes.statusCode == null || masterRes.statusCode! < 200 ||
+        masterRes.statusCode! >= 300 ||
+        !(masterRes.data ?? '').trimLeft().startsWith('#EXTM3U')) {
+      throw const MediaResolverException('Video oynatma listesi okunamadı.');
+    }
     final masterLines = (masterRes.data ?? '').split('\n');
 
     // 1. En yüksek kaliteli alt playlist'i seç
@@ -1510,22 +1627,43 @@ class UniversalScraper {
       }
     }
 
-    if (chosenPlaylistUrl == null) {
+    if (mediaPlaylist) {
+      chosenPlaylistUrl = masterM3u8Url;
+    } else if (chosenPlaylistUrl == null) {
       throw const MediaResolverException('Video oynatma listesi bulunamadı.');
     }
 
     final subUri = Uri.parse(chosenPlaylistUrl);
-    final subRes = await _dio.get<String>(
-      chosenPlaylistUrl,
-      options: Options(headers: headers, extra: {'no_cookie': true}),
-    );
-    final subLines = (subRes.data ?? '').split('\n');
+    var subLines = masterLines;
+    if (!mediaPlaylist) {
+      final response = await _dio.get<String>(
+        chosenPlaylistUrl,
+        options: Options(
+          headers: headers,
+          extra: {'no_cookie': true},
+          validateStatus: (status) => status != null && status >= 200 && status < 300,
+        ),
+      );
+      final playlist = response.data ?? '';
+      if (response.statusCode == null || response.statusCode! < 200 ||
+          response.statusCode! >= 300 || !playlist.trimLeft().startsWith('#EXTM3U')) {
+        throw const MediaResolverException('Video oynatma listesi okunamadı.');
+      }
+      subLines = playlist.split('\n');
+    }
 
     String? initUriStr;
     final segmentUris = <String>[];
 
     for (final line in subLines) {
       final t = line.trim();
+      if ((t.startsWith('#EXT-X-KEY:') && !t.contains('METHOD=NONE')) ||
+          t.startsWith('#EXT-X-BYTERANGE:') ||
+          (t.startsWith('#EXT-X-MAP:') && t.contains('BYTERANGE='))) {
+        throw const MediaResolverException(
+          'Bu video akış biçimi desteklenmiyor.',
+        );
+      }
       if (t.startsWith('#EXT-X-MAP:URI="')) {
         final end = t.indexOf('"', 16);
         if (end > 16) {
@@ -1545,11 +1683,16 @@ class UniversalScraper {
           responseType: ResponseType.bytes,
           headers: headers,
           extra: {'no_cookie': true},
+          validateStatus: (status) => status != null && status >= 200 && status < 300,
         ),
       );
-      if (initRes.data != null && initRes.data!.isNotEmpty) {
-        yield initRes.data!;
+      if (initRes.statusCode == null || initRes.statusCode! < 200 ||
+          initRes.statusCode! >= 300 || initRes.data == null ||
+          initRes.data!.isEmpty ||
+          (initRes.headers.value('content-type') ?? '').toLowerCase().contains('text/html')) {
+        throw const MediaResolverException('Video başlangıç bölümü indirilemedi.');
       }
+      yield initRes.data!;
     }
 
     // 3. Sırasıyla tüm video segmentlerini çek ve kesintisiz akıt
@@ -1561,100 +1704,16 @@ class UniversalScraper {
           responseType: ResponseType.bytes,
           headers: headers,
           extra: {'no_cookie': true},
+          validateStatus: (status) => status != null && status >= 200 && status < 300,
         ),
       );
-      if (segRes.data != null && segRes.data!.isNotEmpty) {
-        yield segRes.data!;
+      if (segRes.statusCode == null || segRes.statusCode! < 200 ||
+          segRes.statusCode! >= 300 || segRes.data == null ||
+          segRes.data!.isEmpty ||
+          (segRes.headers.value('content-type') ?? '').toLowerCase().contains('text/html')) {
+        throw const MediaResolverException('Video bölümü indirilemedi.');
       }
-    }
-  }
-
-  /// Vimeo master.json endpoint'inden fMP4 init segmenti ve video segmentlerini akıtır.
-  Stream<List<int>> _streamVimeoMasterJson(String hlsUrl) async* {
-    var masterJsonUrl = hlsUrl;
-    if (masterJsonUrl.contains('/playlist.m3u8')) {
-      masterJsonUrl = masterJsonUrl.replaceAll(
-        '/playlist.m3u8',
-        '/master.json?base64_init=1',
-      );
-    } else if (masterJsonUrl.contains('/master.m3u8')) {
-      masterJsonUrl = masterJsonUrl.replaceAll(
-        '/master.m3u8',
-        '/master.json?base64_init=1',
-      );
-    }
-
-    final headers = {
-      'User-Agent': kUniversalDesktopUserAgent,
-      'Referer': 'https://player.vimeo.com/',
-      'Origin': 'https://player.vimeo.com',
-    };
-
-    final mjRes = await _dio.get<dynamic>(
-      masterJsonUrl,
-      options: Options(headers: headers, extra: {'no_cookie': true}),
-    );
-
-    Map<String, dynamic> mjData;
-    if (mjRes.data is Map<String, dynamic>) {
-      mjData = mjRes.data as Map<String, dynamic>;
-    } else if (mjRes.data is String) {
-      mjData = jsonDecode(mjRes.data as String) as Map<String, dynamic>;
-    } else {
-      throw const MediaResolverException('Vimeo akış verisi okunamadı.');
-    }
-
-    final baseUrlStr = mjData['base_url']?.toString() ?? '';
-    final masterUri = Uri.parse(masterJsonUrl);
-    final baseUri = masterUri.resolve(baseUrlStr);
-
-    final rawVideoList = mjData['video'];
-    if (rawVideoList is! List || rawVideoList.isEmpty) {
-      throw const MediaResolverException('Vimeo video akışı listelenemedi.');
-    }
-
-    final videoList = List<Map<String, dynamic>>.from(
-      rawVideoList.whereType<Map<dynamic, dynamic>>().map(
-            (e) => Map<String, dynamic>.from(e),
-          ),
-    )..sort(
-        (a, b) =>
-            ((b['height'] as int?) ?? 0).compareTo((a['height'] as int?) ?? 0),
-      );
-
-    final bestVideo = videoList.first;
-    final videoBaseUrl = bestVideo['base_url']?.toString() ?? '';
-    final videoTargetBaseUri = baseUri.resolve(videoBaseUrl);
-
-    // 1. Base64 kodlu fMP4 Init Segment'ini gönder (ftyp kutusunu taşır)
-    final initSegmentB64 = bestVideo['init_segment'] as String?;
-    if (initSegmentB64 != null && initSegmentB64.isNotEmpty) {
-      final initBytes = base64Decode(initSegmentB64);
-      if (initBytes.isNotEmpty) {
-        yield initBytes;
-      }
-    }
-
-    // 2. Sıralı video segmentlerini çek ve kesintisiz akıt
-    final segments = (bestVideo['segments'] as List<dynamic>?) ?? [];
-    for (final seg in segments) {
-      if (seg is! Map) continue;
-      final segUrl = seg['url']?.toString();
-      if (segUrl == null || segUrl.isEmpty) continue;
-
-      final fullSegUri = videoTargetBaseUri.resolve(segUrl);
-      final segRes = await _dio.get<List<int>>(
-        fullSegUri.toString(),
-        options: Options(
-          responseType: ResponseType.bytes,
-          headers: headers,
-          extra: {'no_cookie': true},
-        ),
-      );
-
-      if (segRes.data != null && segRes.data!.isNotEmpty) {
-        yield segRes.data!;
-      }
+      yield segRes.data!;
     }
   }
 
@@ -1825,7 +1884,6 @@ class UniversalScraper {
   /// İndirme başlamadan önce linke hafif bir dio.head() isteği atarak Content-Type
   /// ve Content-Length başlıklarını okur.
   /// • Eğer tür text/html, application/json veya text/plain ise,
-  /// • Veya boyut 1 MB'tan (1024 * 1024 bayt) küçükse,
   /// Remote Config servisine gizli hata sinyali raporlar ve `false` döndürür.
   Future<bool> _verifyResolvedMediaSecurity(ResolvedMedia media, Uri originalSource) async {
     // ByteStreamProvider (Örn. YoutubeExplode doğrudan pipe akışı) varsa HTTP HEAD gerekmez
@@ -1877,28 +1935,6 @@ class UniversalScraper {
           return false;
         }
 
-        final isAudioTarget = media.fileName.toLowerCase().endsWith('.mp3') ||
-            media.fileName.toLowerCase().endsWith('.m4a') ||
-            media.fileName.toLowerCase().endsWith('.aac') ||
-            media.fileName.toLowerCase().endsWith('.wav');
-        final isImageTarget = media.fileName.toLowerCase().endsWith('.jpg') ||
-            media.fileName.toLowerCase().endsWith('.jpeg') ||
-            media.fileName.toLowerCase().endsWith('.png') ||
-            media.fileName.toLowerCase().endsWith('.webp') ||
-            media.fileName.toLowerCase().endsWith('.gif');
-        final minAllowedBytes = (isAudioTarget || isImageTarget) ? 5 * 1024 : kMinValidMediaBytes;
-
-        if (length != null && length > 0 && length < minAllowedBytes) {
-          unawaited(
-            RemoteConfigService.instance.reportBotBlockSignal(
-              failedUrl: media.url,
-              reason: 'Scraper HEAD returned size < 1MB: $length bytes',
-              contentType: contentType,
-              contentLength: length,
-            ),
-          );
-          return false;
-        }
       }
 
       return true;
@@ -1967,7 +2003,7 @@ class UniversalScraper {
       } else if (host.contains('tiktok.com') || host.contains('douyin.com')) {
         result = await extractTikTok(effectiveSource);
       } else if (host.contains('instagram.com') || host.contains('instagr.am')) {
-        result = await extractInstagram(effectiveSource);
+        result = await extractInstagram(effectiveSource, kind: kind);
       } else if (host.contains('facebook.com') ||
           host.contains('fb.watch') ||
           host.contains('fb.com')) {
@@ -1999,7 +2035,7 @@ class UniversalScraper {
 
       // Güvenlik Kalkanı 1. ve 2. Aşama Denetimi:
       // Eğer birincil motor bir HTTP linki döndürdüyse (ve bilinen platform kazıyıcılarından geldiyse),
-      // sahte HTML/JSON veya <1MB bot engeli mi kontrol et
+      // sahte HTML/JSON yanıtı mı kontrol et
       final isGeneric = !host.contains('youtube.com') &&
           !host.contains('youtu.be') &&
           !host.contains('tiktok.com') &&
@@ -2036,7 +2072,7 @@ class UniversalScraper {
         if (isSecure) {
           result = regexResult;
         } else {
-          debugPrint('UniversalScraper: Regex fallback sonucu da sahte HTML veya <1MB bot tuzağı!');
+          debugPrint('UniversalScraper: Regex fallback sonucu da geçersiz içerik!');
         }
       } catch (fallbackError) {
         debugPrint('UniversalScraper: Yedek regex çözümleyici de başarısız oldu: $fallbackError');
@@ -2083,6 +2119,8 @@ class UniversalScraper {
     var resolvedUrl = cleanMediaUrl;
     var resolvedAudioUrl = cleanAudioUrl;
     var resolvedFileName = result.fileName;
+    var resolvedByteStreamProvider = result.byteStreamProvider;
+    var resolvedAudioByteStreamProvider = result.audioByteStreamProvider;
 
     if (kind == DownloadKind.audio) {
       final base = resolvedFileName.replaceAll(RegExp(r'\.[^.]+$'), '').trim();
@@ -2093,6 +2131,10 @@ class UniversalScraper {
       if (cleanAudioUrl != null && cleanAudioUrl.hasScheme) {
         resolvedUrl = cleanAudioUrl;
         resolvedAudioUrl = null;
+        if (result.audioByteStreamProvider != null) {
+          resolvedByteStreamProvider = result.audioByteStreamProvider;
+          resolvedAudioByteStreamProvider = null;
+        }
       }
     }
 
@@ -2109,8 +2151,8 @@ class UniversalScraper {
       startTime: result.startTime,
       endTime: result.endTime,
       audioEffect: result.audioEffect,
-      byteStreamProvider: result.byteStreamProvider,
-      audioByteStreamProvider: result.audioByteStreamProvider,
+      byteStreamProvider: resolvedByteStreamProvider,
+      audioByteStreamProvider: resolvedAudioByteStreamProvider,
     );
   }
 

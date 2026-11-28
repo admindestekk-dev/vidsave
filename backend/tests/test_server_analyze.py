@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import unittest
+import os
+import subprocess
+import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 import sys
@@ -35,6 +38,103 @@ class AnalyzeEndpointTests(unittest.TestCase):
         self.assertEqual(res.status_code, 400)
         data = res.get_json()
         self.assertEqual(data["status"], "error")
+
+    def test_instagram_without_cookies_returns_login_code(self):
+        with (
+            patch.dict(os.environ, {"INSTAGRAM_COOKIES_TXT": ""}),
+            patch.object(server, "_get_platform_cookie_file", return_value=None),
+            patch.object(server, "_unshorten_redirects", side_effect=lambda url: url),
+        ):
+            res = self.client.post(
+                "/api/analyze",
+                json={"url": "https://www.instagram.com/reel/abc/"},
+            )
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.get_json()["error"]["code"], "INSTAGRAM_LOGIN_REQUIRED")
+
+    def test_invalid_instagram_cookie_configuration_is_not_login_error(self):
+        with (
+            patch.dict(os.environ, {"INSTAGRAM_COOKIES_TXT": "missing-cookie-file"}),
+            patch.object(server, "_unshorten_redirects", side_effect=lambda url: url),
+        ):
+            res = self.client.post(
+                "/api/analyze",
+                json={"url": "https://www.instagram.com/reel/abc/"},
+            )
+        self.assertEqual(res.status_code, 503)
+        self.assertEqual(res.get_json()["error"]["code"], "instagram.cookie_config_invalid")
+
+    def test_instagram_ip_block_returns_login_code_and_preserves_cookie_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            original = Path(directory) / "cookies.txt"
+            original.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+            used_paths = []
+
+            def blocked(cmd, **kwargs):
+                copy = Path(cmd[cmd.index("--cookies") + 1])
+                used_paths.append(copy)
+                self.assertEqual(copy.read_text(encoding="utf-8"), original.read_text())
+                copy.write_text("updated by yt-dlp", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 1, "", "ERROR: HTTP Error 403: Forbidden")
+
+            with (
+                patch.dict(os.environ, {"INSTAGRAM_COOKIES_TXT": str(original)}),
+                patch.object(server, "_unshorten_redirects", side_effect=lambda url: url),
+                patch.object(server, "_execute_ytdlp", side_effect=blocked),
+            ):
+                res = self.client.post(
+                    "/api/analyze",
+                    json={"url": "https://www.instagram.com/reel/abc/"},
+                )
+            self.assertEqual(res.status_code, 403)
+            self.assertEqual(res.get_json()["error"]["code"], "INSTAGRAM_LOGIN_REQUIRED")
+            self.assertEqual(original.read_text(encoding="utf-8"), "# Netscape HTTP Cookie File\n")
+            self.assertTrue(used_paths)
+            self.assertFalse(used_paths[0].exists())
+
+    def test_instagram_metadata_uses_configured_cookie_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            original = Path(directory) / "cookies.txt"
+            original.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+            def extracted(cmd, **kwargs):
+                copy = Path(cmd[cmd.index("--cookies") + 1])
+                self.assertEqual(copy.read_bytes(), original.read_bytes())
+                return subprocess.CompletedProcess(cmd, 0, '{"id":"reel123"}', "")
+            with (
+                patch.dict(os.environ, {"INSTAGRAM_COOKIES_TXT": str(original)}),
+                patch.object(server, "_execute_ytdlp", side_effect=extracted),
+            ):
+                info = server._run_json("https://instagram.com/reel/abc/", "video")
+            self.assertEqual(info["id"], "reel123")
+
+    def test_instagram_job_preserves_login_code(self):
+        job = server.Job(id="ig-test", kind="video", source="https://instagram.com/reel/abc/")
+        with (
+            patch.object(server, "_run_json", side_effect=server.InstagramLoginRequired()),
+            patch.object(server, "_update_job_in_db"),
+        ):
+            server._work(job)
+        payload = server._job_payload(job)
+        self.assertEqual(payload["error_code"], "INSTAGRAM_LOGIN_REQUIRED")
+        self.assertEqual(payload["status"], "error")
+
+    def test_resolve_reports_instagram_login_code(self):
+        job = server.Job(id="ig-test", kind="video", source="https://instagram.com/reel/abc/")
+        thread = MagicMock()
+        thread.start.side_effect = lambda: server._work(job)
+        with (
+            patch.object(server, "validate_public_http_url"),
+            patch.object(server, "_new_job", return_value=job),
+            patch.object(server, "_run_json", side_effect=server.InstagramLoginRequired()),
+            patch.object(server, "_update_job_in_db"),
+            patch.object(server.threading, "Thread", return_value=thread),
+        ):
+            res = self.client.post(
+                "/api/resolve",
+                json={"url": "https://instagram.com/reel/abc/", "kind": "video"},
+            )
+        self.assertEqual(res.status_code, 422)
+        self.assertEqual(res.get_json()["error_code"], "INSTAGRAM_LOGIN_REQUIRED")
 
     @patch("server._direct_proxy_job", return_value="https://vidsave.test/download?job=abc123")
     @patch("server._run_json")

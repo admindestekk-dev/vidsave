@@ -9,6 +9,7 @@ import 'package:vid_downloader_app/download_platforms.dart';
 import 'package:vid_downloader_app/main.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
 import 'package:vid_downloader_app/media_library.dart';
+import 'package:vid_downloader_app/screens/in_app_media_browser_screen.dart';
 
 class _TestMediaLibrary implements MediaLibrary {
   const _TestMediaLibrary();
@@ -143,7 +144,11 @@ void main() {
     await tester.tap(find.text('ARA'));
     await tester.pumpAndSettle();
 
-    // Verify modal resolved or showed download options
-    expect(find.text('Örnek Video Başlığı'), findsOneWidget);
+    final browser = tester.widget<InAppMediaBrowserScreen>(
+      find.byType(InAppMediaBrowserScreen),
+    );
+    expect(browser.initialUrl, 'https://facebook.com/watch/abc');
+    expect(browser.automaticSocialKind, DownloadKind.video);
+    expect(resolver.calls, isEmpty);
   });
 }

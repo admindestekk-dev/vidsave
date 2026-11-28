@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
+import 'package:vid_downloader_app/services/download_manager.dart';
 import 'package:vid_downloader_app/services/unified_download_engine.dart';
 import 'package:vid_downloader_app/universal_scraper.dart';
 
@@ -154,6 +155,24 @@ void main() {
       // Final file MUST end with .mp3
       expect(finalFile.path.toLowerCase().endsWith('.mp3'), isTrue);
       expect(await finalFile.exists(), isTrue);
+    });
+
+    test('conversion failure is not reported as a successful download', () async {
+      DownloadManager.instance.clearAllTasks();
+      final missingFile = File('${tempDir.path}/missing.mp4');
+
+      await expectLater(
+        UnifiedDownloadEngine.instance.download(
+          rawUrl: 'https://example.com/video',
+          type: 'mp3',
+          fallbackResolver: _FakeVideoResolver(missingFile),
+          fallbackDownloader: _FakeVideoDownloader(missingFile),
+          showSystemNotifications: false,
+          countForInterstitial: false,
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(DownloadManager.instance.activeTasks, isEmpty);
     });
   });
 }

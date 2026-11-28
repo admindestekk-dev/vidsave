@@ -94,9 +94,10 @@ class AnalyzeResult {
 class ApiException implements Exception {
   final String message;
   final int? statusCode;
+  final String? code;
   final dynamic details;
 
-  const ApiException(this.message, {this.statusCode, this.details});
+  const ApiException(this.message, {this.statusCode, this.code, this.details});
 
   @override
   String toString() => message;
@@ -126,6 +127,7 @@ class ApiService {
 
   ApiService({String? baseUrl, Dio? dioClient, BackendSettingsStore? settingsStore})
     : _baseUrl = cleanBaseUrl(baseUrl),
+      _useConfiguredBaseUrl = baseUrl == null || baseUrl.trim().isEmpty,
       _settingsStore = settingsStore ?? SecureBackendSettingsStore(),
       _dio =
           dioClient ??
@@ -157,6 +159,7 @@ class ApiService {
   }
 
   String _baseUrl;
+  bool _useConfiguredBaseUrl;
   final BackendSettingsStore _settingsStore;
   final Dio _dio;
 
@@ -166,6 +169,13 @@ class ApiService {
   /// Sunucu URL'sini çalışma zamanında dinamik olarak günceller
   void setBaseUrl(String newBaseUrl) {
     _baseUrl = cleanBaseUrl(newBaseUrl);
+    _useConfiguredBaseUrl = false;
+  }
+
+  Future<String> resolveBaseUrl() async {
+    if (!_useConfiguredBaseUrl) return _baseUrl;
+    final settings = await _settingsStore.load();
+    return settings.isConfigured ? settings.baseUri.origin : _baseUrl;
   }
 
   Future<Map<String, String>> _backendHeaders(Uri target) async {
@@ -195,7 +205,8 @@ class ApiService {
       throw const ApiException('Lütfen geçerli bir bağlantı adresi girin.');
     }
 
-    final targetEndpoint = '$_baseUrl/api/analyze';
+    final baseUrl = await resolveBaseUrl();
+    final targetEndpoint = '$baseUrl/api/analyze';
     final apiHeaders = await _backendHeaders(Uri.parse(targetEndpoint));
 
     try {
@@ -232,7 +243,12 @@ class ApiService {
         } else if (map['message'] != null) {
           msg = map['message'].toString();
         }
-        throw ApiException(msg, statusCode: response.statusCode);
+        final code = errObj is Map ? errObj['code'] : null;
+        throw ApiException(
+          msg,
+          statusCode: response.statusCode,
+          code: code is String ? code : null,
+        );
       }
 
       return AnalyzeResult.fromJson(map);
@@ -250,7 +266,7 @@ class ApiService {
           break;
         case DioExceptionType.connectionError:
           friendlyMessage =
-              'Sunucuya ulaşılamıyor ($_baseUrl). Sunucunun açık ve erişilebilir olduğundan emin olun.';
+              'Sunucuya ulaşılamıyor ($baseUrl). Sunucunun açık ve erişilebilir olduğundan emin olun.';
           break;
         case DioExceptionType.badResponse:
           final code = dioErr.response?.statusCode;
@@ -439,7 +455,8 @@ class ApiService {
         effectiveUrl = 'https:$effectiveUrl';
       } else {
         final leadingSlash = effectiveUrl.startsWith('/') ? '' : '/';
-        effectiveUrl = '$_baseUrl$leadingSlash$effectiveUrl';
+        final baseUrl = await resolveBaseUrl();
+        effectiveUrl = '$baseUrl$leadingSlash$effectiveUrl';
       }
     }
 

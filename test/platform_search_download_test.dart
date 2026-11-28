@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -12,6 +13,7 @@ import 'package:vid_downloader_app/media_downloader.dart';
 import 'package:vid_downloader_app/media_library.dart';
 import 'package:vid_downloader_app/subscription_screen.dart';
 import 'package:vid_downloader_app/services/download_manager.dart';
+import 'package:vid_downloader_app/screens/in_app_media_browser_screen.dart';
 
 class _MockMediaLibrary implements MediaLibrary {
   const _MockMediaLibrary();
@@ -49,9 +51,11 @@ class _MockSettingsStore implements BackendSettingsStore {
 
 class _MockResolver implements MediaResolver {
   final resolvedCalls = <String>[];
+  int previewCalls = 0;
 
   @override
   Future<MediaPreview> preview(Uri source, DownloadKind kind) async {
+    previewCalls++;
     return const MediaPreview(
       title: 'Örnek FB Eğlenceli Video',
       qualities: [
@@ -117,6 +121,20 @@ class _MockDownloader extends MediaDownloader {
   }
 }
 
+class _DelayedResolver extends _MockResolver {
+  final result = Completer<ResolvedMedia>();
+
+  @override
+  Future<ResolvedMedia> resolve(
+    Uri source,
+    DownloadKind kind, {
+    int? height,
+    double? startTime,
+    double? endTime,
+    String? audioEffect,
+  }) => result.future;
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -151,8 +169,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Tap on Facebook square tile (FB VİDEO İNDİR)
-    final fbTile = find.text('FB VİDEO İNDİR');
+    // General platforms retain the preview and quality flow.
+    final fbTile = find.text('VM VİDEO İNDİR');
     expect(fbTile, findsOneWidget);
     await tester.tap(fbTile);
     await tester.pumpAndSettle();
@@ -163,7 +181,7 @@ void main() {
 
     // Enter search query
     final searchInput = find.widgetWithText(TextField, 'Video ara veya bağlantı yapıştırın');
-    await tester.enterText(searchInput, 'https://facebook.com/reel/12345');
+    await tester.enterText(searchInput, 'https://vimeo.com/12345');
     await tester.pump();
 
     // Click ARA button
@@ -225,21 +243,92 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('FB VİDEO İNDİR'));
+    await tester.tap(find.text('VM VİDEO İNDİR'));
     await tester.pumpAndSettle();
 
     final searchInput = find.widgetWithText(
       TextField,
       'Video ara veya bağlantı yapıştırın',
     );
-    await tester.enterText(searchInput, 'https://facebook.com/reel/12345');
+    await tester.enterText(searchInput, 'https://vimeo.com/12345');
     await tester.tap(find.text('ARA'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('watermark_free_download')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(resolver.resolvedCalls, contains('/reel/12345|height=null'));
+    expect(resolver.resolvedCalls, contains('/12345|height=null'));
+  });
+
+  testWidgets('social platform tile opens WebView without resolving on backend', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final resolver = _MockResolver();
+    await tester.pumpWidget(MaterialApp(
+      home: VidSaveHomePage(
+        library: const _MockMediaLibrary(),
+        backendSettingsStore: _MockSettingsStore(),
+        mediaResolver: resolver,
+        mediaDownloader: _MockDownloader(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('FB VİDEO İNDİR'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Video ara veya bağlantı yapıştırın'),
+      'https://facebook.com/reel/12345',
+    );
+    await tester.tap(find.text('ARA'));
+    await tester.pumpAndSettle();
+    final browser = tester.widget<InAppMediaBrowserScreen>(
+      find.byType(InAppMediaBrowserScreen),
+    );
+    expect(browser.automaticSocialKind, DownloadKind.video);
+    expect(resolver.previewCalls, 0);
+    expect(resolver.resolvedCalls, isEmpty);
+  });
+
+  testWidgets('download error is shown after the platform modal closes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final resolver = _DelayedResolver();
+
+    await tester.pumpWidget(MaterialApp(
+      home: VidSaveHomePage(
+        library: const _MockMediaLibrary(),
+        backendSettingsStore: _MockSettingsStore(),
+        mediaResolver: resolver,
+        mediaDownloader: _MockDownloader(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('VM VİDEO İNDİR'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Video ara veya bağlantı yapıştırın'),
+      'https://vimeo.com/12345',
+    );
+    await tester.tap(find.text('ARA'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('quality_720')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(PlatformSearchDownloadModal), findsNothing);
+
+    resolver.result.completeError(MediaDownloadException('Test HTTP 403'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.takeException(), isNull);
+    expect(find.text('Test HTTP 403'), findsOneWidget);
   });
 
   testWidgets('tapping Pinterest platform tile opens search modal with correct styling and allowed domains', (

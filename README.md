@@ -2,6 +2,25 @@
 
 A new Flutter project.
 
+## Hybrid downloads
+
+The home download panel and platform tiles open Instagram, TikTok and Facebook
+links in the in-app browser instead of sending them to the backend. Sign in
+there if needed and open the requested post. A direct, trusted MP4 stream can
+be downloaded on the device; MP3 uses the same stream and converts it locally.
+For Instagram, the browser offers sign-in and return-to-video buttons; the
+account must still have permission to view the post.
+WebView cookies are used only for the matching media host and are not sent to
+the backend. Redirects of captured media requests are rejected.
+TikTok streams are read from the active WebView session when available, so
+the browser's own cache can be used without forwarding cookies to the server.
+
+Blob, segmented or protected streams and videos without an accessible direct
+MP4 may not be downloadable. The browser reports unsupported streams or
+download errors rather than falling back to the backend. Batch and external
+share downloads still use their existing paths. Other platforms retain the
+existing backend-first download flow.
+
 ## Backend and app setup
 
 1. Install and start the Flask backend from the repository root:
@@ -105,13 +124,12 @@ Behaviour:
 1. A bot/format failure advances to the next YouTube player client.
 2. A `403`/`429`/rate-limit failure rotates to the next proxy in the pool and
    backs off exponentially with ±30% jitter.
-3. Direct CDN streams are always relayed through the backend, using the same
-   egress that resolved them, so device IP and headers never trigger a CDN 403.
+3. Backend-managed downloads can relay CDN streams using the server's egress.
+   This does not apply to the in-app browser flow described above.
 4. `GET /api/anti-bot/status` (with the API key) reports the active strategy and
    proxy count without exposing proxy URLs or credentials.
 
-Session cookies for private Instagram/TikTok content must still be supplied
-through the app's Instagram login panel; the proxy layer does not bypass
+Private content requires an authorized session; the proxy layer does not bypass
 authentication. Respect each platform's terms of service.
 
 ## AdMob international consent testing

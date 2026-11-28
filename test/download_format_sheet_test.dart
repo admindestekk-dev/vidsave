@@ -3,6 +3,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vid_downloader_app/download_format_sheet.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
 
+class _PreviewResolver extends Fake implements MediaResolver {
+  @override
+  Future<MediaPreview> preview(Uri source, DownloadKind kind) async =>
+      const MediaPreview(title: 'Preview');
+}
+
 void main() {
   group('DownloadFormatBottomSheet Tests', () {
     testWidgets(
@@ -21,6 +27,7 @@ void main() {
                       context: context,
                       url: 'https://www.instagram.com/reel/C8xyz123/',
                       initialTitle: 'Komik Kedi Videosu',
+                      resolver: _PreviewResolver(),
                       onFormatSelected: (kind, url) {
                         selectedKind = kind;
                         selectedUrl = url;
@@ -93,6 +100,7 @@ void main() {
                       context: context,
                       url: 'https://www.pinterest.com/pin/123456789/',
                       initialTitle: 'Pinterest Tasarım Postu',
+                      resolver: _PreviewResolver(),
                       onFormatSelected: (kind, url) {
                         selectedKind = kind;
                         selectedUrl = url;
@@ -144,6 +152,7 @@ void main() {
                       context: context,
                       url: 'https://www.sample.com/video.mp4',
                       initialTitle: 'Doğrudan Video',
+                      resolver: _PreviewResolver(),
                       onFormatSelected: (kind, url) {
                         selectedKind = kind;
                         selectedUrl = url;
