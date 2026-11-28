@@ -65,7 +65,9 @@ class _AdmobBannerWidgetState extends State<AdmobBannerWidget> {
     final generation = ++_loadGeneration;
     if (!AdmobService.enableAds ||
         kIsWeb ||
-        (!Platform.isAndroid && !Platform.isIOS)) return;
+        (!Platform.isAndroid && !Platform.isIOS)) {
+      return;
+    }
     if (AdmobService.instance.isRunningInTest) return;
 
     final isPrem = await AdmobService.instance.checkIsPremium();

@@ -449,7 +449,9 @@ class AdmobService {
         isRunningInTest ||
         kIsWeb ||
         !_isForeground ||
-        await checkIsPremium()) return false;
+        await checkIsPremium()) {
+      return false;
+    }
     // Tıklama kalkanı / sahtekarlık engeli kontrolü
     if (await AdShieldService.instance.isAdBlocked()) {
       debugPrint('AdmobService: Cihaz reklam engeli altında, App Open atlandı.');
