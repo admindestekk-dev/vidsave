@@ -99,6 +99,17 @@ class ApiException implements Exception {
 
   const ApiException(this.message, {this.statusCode, this.code, this.details});
 
+  bool get isAccessRestricted =>
+      statusCode == 401 ||
+      statusCode == 403 ||
+      const {
+        'instagram_login_required',
+        'error.api.link.private',
+        'error.api.link.age',
+        'error.api.link.region',
+        'error.api.youtube.login',
+      }.contains(code?.toLowerCase());
+
   @override
   String toString() => message;
 }
@@ -503,46 +514,6 @@ class ApiService {
         cancelToken: cancelToken,
       );
     } on DioException catch (dioErr) {
-      // 403 Forbidden durumunda alternatif mobil tarayıcı kimliği (Android Chrome / no-cors) ile otomatik tekrar dene
-      if (dioErr.response?.statusCode == 403 && apiHeaders.isEmpty) {
-        debugPrint(
-          'ApiService.downloadFile 403 Forbidden ile karşılaştı. Alternatif mobil tarayıcı kimliği ile tekrar deneniyor...',
-        );
-        try {
-          final mobileHeaders = Map<String, String>.from(aggressiveHeaders);
-          mobileHeaders['User-Agent'] =
-              'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
-          mobileHeaders['Sec-Ch-Ua-Mobile'] = '?1';
-          mobileHeaders['Sec-Ch-Ua-Platform'] = '"Android"';
-          mobileHeaders['Sec-Fetch-Mode'] = 'no-cors';
-          mobileHeaders['Accept-Encoding'] = 'identity';
-          mobileHeaders['Connection'] = 'keep-alive';
-
-          await downloadClient.download(
-            effectiveUrl,
-            savePath,
-            options: Options(
-              headers: mobileHeaders,
-              followRedirects: true,
-              maxRedirects: 10,
-              receiveTimeout: const Duration(minutes: 30),
-              sendTimeout: const Duration(seconds: 30),
-              validateStatus: (status) =>
-                  status != null && status >= 200 && status < 400,
-            ),
-            deleteOnError: true,
-            onReceiveProgress: onProgress,
-            cancelToken: cancelToken,
-          );
-
-          return targetFile;
-        } catch (retryErr) {
-          debugPrint(
-            'ApiService.downloadFile 403 tekrar denemesi de başarısız: $retryErr',
-          );
-        }
-      }
-
       // Hata durumunda bozuk yarım dosyayı temizle
       if (targetFile.existsSync()) {
         try {

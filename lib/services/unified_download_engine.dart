@@ -50,7 +50,11 @@ class UnifiedDownloadEngine {
         fallbackResolver is! BackendMediaResolver &&
         fallbackResolver is! ClientMediaResolver;
 
-    if (isUrl && !isCustomTestResolver) {
+    final parsedUri = Uri.tryParse(cleanUrl);
+    final isDirectMedia =
+        parsedUri != null && isDirectMediaUrlForKind(parsedUri, kind);
+
+    if (isUrl && !isDirectMedia && !isCustomTestResolver) {
       try {
         final analyzeResult = await ApiService.instance.analyze(
           url: cleanUrl,
@@ -85,9 +89,10 @@ class UnifiedDownloadEngine {
           qualities: qualities,
         );
       } catch (e) {
-        if (kind == DownloadKind.video &&
-            e is ApiException &&
-            e.code == 'INSTAGRAM_LOGIN_REQUIRED') {
+        if (e is ApiException &&
+            (e.isAccessRestricted ||
+                (kind == DownloadKind.video &&
+                    e.code == 'INSTAGRAM_LOGIN_REQUIRED'))) {
           rethrow;
         }
         debugPrint(
@@ -150,13 +155,17 @@ class UnifiedDownloadEngine {
         type.toLowerCase() == 'foto';
     final normalizedType = isAudio ? 'mp3' : (isPhoto ? 'photo' : 'video');
     final isVideo = !isAudio && !isPhoto;
+    final requestedKind = isAudio
+        ? DownloadKind.audio
+        : (isPhoto ? DownloadKind.photo : DownloadKind.video);
     final isPremium = isVideo
         ? await SubscriptionScreen.readPremiumStatus()
         : false;
     if (isVideo && !applyWatermark && !isPremium) {
       throw StateError('Filigransız indirme Premium aboneliği gerektirir.');
     }
-    final shouldWatermark = Platform.isAndroid && isVideo && applyWatermark && !isPremium;
+    final shouldWatermark =
+        Platform.isAndroid && isVideo && applyWatermark && !isPremium;
 
     final notifService = DownloadNotificationService.instance;
     final notificationId = notifService.allocateNotificationId();
@@ -190,10 +199,12 @@ class UnifiedDownloadEngine {
           fallbackResolver is! BackendMediaResolver &&
           fallbackResolver is! ClientMediaResolver;
       final targetUri = Uri.tryParse(targetUrl);
+      final isDirectInput =
+          targetUri != null &&
+          isDirectMediaUrlForKind(targetUri, requestedKind);
 
       AnalyzeResult? analyzeResult;
-      if (!isCustomTestResolver &&
-          (targetUri == null || !isDirectMediaUrl(targetUri))) {
+      if (!isCustomTestResolver && !isDirectInput) {
         try {
           analyzeResult = await ApiService.instance.analyze(
             url: targetUrl,
@@ -203,6 +214,9 @@ class UnifiedDownloadEngine {
           if (allowInstagramBrowserFallback &&
               serverErr is ApiException &&
               serverErr.code == 'INSTAGRAM_LOGIN_REQUIRED') {
+            rethrow;
+          }
+          if (serverErr is ApiException && serverErr.isAccessRestricted) {
             rethrow;
           }
           debugPrint(
@@ -423,6 +437,10 @@ class UnifiedDownloadEngine {
           if (serverStreamErr is _WatermarkProcessingException) {
             rethrow;
           }
+          if (serverStreamErr is ApiException &&
+              serverStreamErr.isAccessRestricted) {
+            rethrow;
+          }
           debugPrint(
             'UnifiedDownloadEngine: Sunucu akış indirmesi başarısız oldu ($serverStreamErr). Cihaz içi emniyet motoruna geçiliyor...',
           );
@@ -432,9 +450,6 @@ class UnifiedDownloadEngine {
       // -----------------------------------------------------------------------
       // 2. AŞAMA: CİHAZ İÇİ EMNİYET MOTORU (ClientMediaResolver & MediaDownloader)
       // -----------------------------------------------------------------------
-      final kind = isAudio
-          ? DownloadKind.audio
-          : (isPhoto ? DownloadKind.photo : DownloadKind.video);
       final effectiveUri = Uri.tryParse(targetUrl) ?? Uri.parse(rawUrl);
 
       final resolver =
@@ -444,7 +459,7 @@ class UnifiedDownloadEngine {
           : ClientMediaResolver();
       final media = await resolver.resolve(
         effectiveUri,
-        kind,
+        requestedKind,
         height: height,
         startTime: startTime,
         endTime: endTime,

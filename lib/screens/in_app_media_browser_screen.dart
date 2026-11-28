@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as inapp;
 import 'package:http/http.dart' as http;
 
@@ -79,27 +80,59 @@ bool isDownloadButtonAllowedUrl(String url) {
 bool openInstagramBrowserFallback(
   BuildContext context,
   Object error,
-  String url, {
-  bool applyWatermark = true,
-  bool autoDownload = true,
-}) {
+  String url,
+) {
   final uri = Uri.tryParse(url.trim());
-  if (error is! ApiException ||
-      error.code != 'INSTAGRAM_LOGIN_REQUIRED' ||
-      uri == null ||
-      !uri.isScheme('https') ||
-      uri.userInfo.isNotEmpty ||
-      !_isInstagramHost(uri.host) ||
-      !_sameInstagramPost(url, url)) {
+  if (uri == null ||
+      (!uri.isScheme('http') && !uri.isScheme('https')) ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty) {
     return false;
   }
-  return openSocialBrowserDownload(
-    context,
-    url,
-    kind: DownloadKind.video,
-    applyWatermark: applyWatermark,
-    autoDownload: autoDownload,
+
+  final instagramLoginRequired =
+      error is ApiException &&
+      error.code == 'INSTAGRAM_LOGIN_REQUIRED' &&
+      uri.isScheme('https') &&
+      _isInstagramHost(uri.host) &&
+      _sameInstagramPost(url, url);
+  if (!instagramLoginRequired &&
+      !DownloadExceptionHandler.isAccessRestricted(error)) {
+    return false;
+  }
+
+  unawaited(
+    DownloadExceptionHandler.showAccessRestrictedDialog(
+      context,
+      error: error,
+      onOpenBrowser: () => openInAppMediaBrowser(context, url),
+    ),
   );
+  return true;
+}
+
+bool openInAppMediaBrowser(BuildContext context, String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null ||
+      (!uri.isScheme('http') && !uri.isScheme('https')) ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty) {
+    return false;
+  }
+
+  unawaited(
+    Navigator.of(context, rootNavigator: true).push<void>(
+      MaterialPageRoute(
+        builder: (_) => InAppMediaBrowserScreen(
+          initialUrl: uri.toString(),
+          showDownloadButton: false,
+          enableMediaDetection: false,
+          watchClipboard: false,
+        ),
+      ),
+    ),
+  );
+  return true;
 }
 
 bool openSocialBrowserDownload(
@@ -387,6 +420,7 @@ class InAppMediaBrowserScreen extends StatefulWidget {
     this.initialUrl = 'https://www.google.com',
     this.onCloseTab,
     this.showDownloadButton = true,
+    this.enableMediaDetection = true,
     this.watchClipboard = true,
     this.automaticInstagramDownload = false,
     this.automaticSocialKind,
@@ -398,6 +432,7 @@ class InAppMediaBrowserScreen extends StatefulWidget {
   final String initialUrl;
   final VoidCallback? onCloseTab;
   final bool showDownloadButton;
+  final bool enableMediaDetection;
   final bool watchClipboard;
   final bool automaticInstagramDownload;
   final DownloadKind? automaticSocialKind;
@@ -411,6 +446,10 @@ class InAppMediaBrowserScreen extends StatefulWidget {
 }
 
 class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
+  static const MethodChannel _downloadsChannel = MethodChannel(
+    'vidsave/public_downloads',
+  );
+
   inapp.InAppWebViewController? _controller;
   final TextEditingController _urlBarController = TextEditingController();
 
@@ -1212,21 +1251,24 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
       ),
       onWebViewCreated: (controller) {
         _controller = controller;
-        for (final handlerName in [
-          'VidSaveDetector',
-          'VidSaveVideoYakalandi',
-        ]) {
-          controller.addJavaScriptHandler(
-            handlerName: handlerName,
-            callback: (args) {
-              if (args.isNotEmpty && args.first is String) {
-                _handleIncomingDetectorMessage(args.first as String);
-              }
-              return null;
-            },
-          );
+        if (widget.enableMediaDetection) {
+          for (final handlerName in [
+            'VidSaveDetector',
+            'VidSaveVideoYakalandi',
+          ]) {
+            controller.addJavaScriptHandler(
+              handlerName: handlerName,
+              callback: (args) {
+                if (args.isNotEmpty && args.first is String) {
+                  _handleIncomingDetectorMessage(args.first as String);
+                }
+                return null;
+              },
+            );
+          }
         }
       },
+      onDownloadStartRequest: _handleDownloadStartRequest,
       shouldOverrideUrlLoading: (controller, navigationAction) async {
         final url = navigationAction.request.url?.toString() ?? '';
         if (shouldOverrideUrlLoading(url) == NavigationActionPolicy.CANCEL) {
@@ -1263,7 +1305,9 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
         if (mounted && title != null) {
           setState(() => _pageTitle = title);
         }
-        await controller.evaluateJavascript(source: _videoDetectionScript);
+        if (widget.enableMediaDetection) {
+          await controller.evaluateJavascript(source: _videoDetectionScript);
+        }
       },
       onUpdateVisitedHistory: (controller, url, isReload) {
         final pageUrl = url?.toString() ?? '';
@@ -1280,6 +1324,96 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
         );
       },
     );
+  }
+
+  Future<void> _handleDownloadStartRequest(
+    inapp.InAppWebViewController controller,
+    inapp.DownloadStartRequest request,
+  ) async {
+    final uri = Uri.tryParse(request.url.toString());
+    if (uri == null ||
+        (!uri.isScheme('http') && !uri.isScheme('https')) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return;
+    }
+
+    final mimeType = request.mimeType?.trim().toLowerCase();
+    final isMediaMime =
+        mimeType?.startsWith('video/') == true ||
+        mimeType?.startsWith('audio/') == true;
+    if (!isDirectMediaUrl(uri) && !isMediaMime) return;
+
+    final suggestedName = request.suggestedFilename?.trim();
+    final pathName = uri.pathSegments.isEmpty ? '' : uri.pathSegments.last;
+    var fileName = (suggestedName?.isNotEmpty == true)
+        ? suggestedName!
+        : pathName;
+    if (fileName.isEmpty || fileName == '.' || fileName == '..') {
+      fileName = mimeType?.startsWith('audio/') == true
+          ? 'vidsave_audio.mp3'
+          : 'vidsave_video.mp4';
+    }
+    fileName = fileName.replaceAll(RegExp(r'[\\/:*?"<>|\r\n\t]+'), '_').trim();
+    final mimeExtension = switch (mimeType) {
+      'video/mp4' => 'mp4',
+      'video/webm' => 'webm',
+      'video/quicktime' => 'mov',
+      'audio/mpeg' => 'mp3',
+      'audio/mp4' => 'm4a',
+      'audio/wav' => 'wav',
+      'audio/aac' => 'aac',
+      'audio/ogg' => 'ogg',
+      'audio/flac' => 'flac',
+      _ => null,
+    };
+    if (mimeExtension != null &&
+        !fileName.toLowerCase().endsWith('.$mimeExtension')) {
+      fileName = '$fileName.$mimeExtension';
+    }
+
+    try {
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        await _downloadsChannel.invokeMethod<int>('enqueueBrowserDownload', {
+          'url': uri.toString(),
+          'fileName': fileName,
+          'mimeType': mimeType,
+          'userAgent': request.userAgent,
+        });
+      } else {
+        final downloadedFile = await MediaDownloader().download(
+          ResolvedMedia(
+            url: uri,
+            fileName: fileName,
+            mimeType: mimeType,
+            downloadHeaders: {
+              if (request.userAgent?.isNotEmpty == true)
+                'User-Agent': request.userAgent!,
+            },
+          ),
+        );
+        if (!mounted) return;
+        showMicroToast(
+          context,
+          message:
+              'Başarıyla indirildi: ${downloadedFile.path.split(Platform.pathSeparator).last}',
+          isSuccess: true,
+        );
+        return;
+      }
+
+      if (mounted) {
+        showMicroToast(
+          context,
+          message: 'İndirme cihazın İndirilenler kuyruğuna eklendi.',
+          isSuccess: true,
+        );
+      }
+    } on PlatformException catch (error) {
+      if (mounted) DownloadExceptionHandler.showErrorSnackBar(context, error);
+    } catch (error) {
+      if (mounted) DownloadExceptionHandler.showErrorSnackBar(context, error);
+    }
   }
 
   @override
@@ -1350,9 +1484,9 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
                         Text(
                           _automaticUnsupportedStream
                               ? 'Video doğrudan bir bağlantı sunmuyor; '
-                                  'otomatik indirme bu akışta desteklenmeyebilir.'
+                                    'otomatik indirme bu akışta desteklenmeyebilir.'
                               : 'Gerekirse hesabınıza giriş yapın ve bu videoyu açın. '
-                                  'Video bağlantısı yakalandığında indirme başlayacak.',
+                                    'Video bağlantısı yakalandığında indirme başlayacak.',
                           style: const TextStyle(color: Colors.white),
                         ),
                         if (_socialPlatform == SocialWebPlatform.instagram)
@@ -1388,7 +1522,10 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
         ),
         floatingActionButton: _isInlineDownloading
             ? Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
                   color: const Color(0xFF1E2630),
                   borderRadius: BorderRadius.circular(24),
@@ -1424,12 +1561,12 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
                 ),
               )
             : _automaticDownloadFailed
-                ? FloatingActionButton.extended(
-                    onPressed: _triggerDownload,
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('Tekrar dene'),
-                  )
-                : null,
+            ? FloatingActionButton.extended(
+                onPressed: _triggerDownload,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Tekrar dene'),
+              )
+            : null,
       ),
     );
   }

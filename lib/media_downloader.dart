@@ -275,6 +275,19 @@ bool isDirectMediaUrl(Uri uri) {
   ).hasMatch(uri.path);
 }
 
+bool isDirectMediaUrlForKind(Uri uri, DownloadKind kind) {
+  return switch (kind) {
+    DownloadKind.video => RegExp(
+      r'\.(mp4|m4v|webm|mov)$',
+      caseSensitive: false,
+    ).hasMatch(uri.path),
+    DownloadKind.audio => RegExp(r'\.mp3$', caseSensitive: false).hasMatch(
+      uri.path,
+    ),
+    DownloadKind.photo => false,
+  };
+}
+
 /// Thrown when the resolved media URL cannot be downloaded to disk.
 class MediaDownloadException implements Exception {
   const MediaDownloadException(this.message);

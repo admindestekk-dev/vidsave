@@ -976,7 +976,8 @@ class _DownloadPageState extends State<_DownloadPage> {
     } catch (error, stack) {
       debugPrint('Tile download error: $error\n$stack');
       if (mounted &&
-          kind == DownloadKind.video &&
+          (kind == DownloadKind.video ||
+              DownloadExceptionHandler.isAccessRestricted(error)) &&
           openInstagramBrowserFallback(context, error, source.toString())) {
         setState(() {
           _stateOf(platform)
@@ -2434,6 +2435,12 @@ class _PlatformSearchDownloadModalState
       return;
     }
 
+    final kind = widget.platform.isAudio
+        ? DownloadKind.audio
+        : DownloadKind.video;
+    final isDirectMedia =
+        parsed != null && isDirectMediaUrlForKind(parsed, kind);
+
     _focusNode.unfocus();
     setState(() {
       _searching = true;
@@ -2448,7 +2455,7 @@ class _PlatformSearchDownloadModalState
     });
 
     // Platform doğrulama kontrolü: Her platform yalnızca kendi linkini indirebilir
-    if (isUrl && !widget.platform.matchesUrl(text)) {
+    if (isUrl && !widget.platform.matchesUrl(text) && !isDirectMedia) {
       setState(() {
         _searching = false;
         _statusMessage =
@@ -2458,10 +2465,8 @@ class _PlatformSearchDownloadModalState
       return;
     }
 
-    final kind = widget.platform.isAudio
-        ? DownloadKind.audio
-        : DownloadKind.video;
-    if (isUrl && hasSocialWebHost(text) && normalizeSocialWebUrl(text) == null) {
+    if (isUrl &&
+        hasSocialWebHost(text) && normalizeSocialWebUrl(text) == null) {
       setState(() {
         _searching = false;
         _statusMessage = 'Geçerli ve güvenli bir platform bağlantısı girin.';
@@ -2469,23 +2474,6 @@ class _PlatformSearchDownloadModalState
       });
       return;
     }
-    if (isUrl && normalizeSocialWebUrl(text) != null) {
-      await AdmobService.instance.showRewardedAdOrBypass(
-        onRewardEarned: () {
-          if (!mounted) return;
-          openSocialBrowserDownload(context, text, kind: kind);
-          setState(() {
-            _searching = false;
-            _statusMessage = null;
-          });
-        },
-        onAdDismissedWithoutReward: () {
-          if (mounted) setState(() => _searching = false);
-        },
-      );
-      return;
-    }
-
     // MP3 aramasında bir URL değilse önce /api/ara üzerinden liste araması yap
     if (widget.platform.isAudio && !isUrl) {
       try {
@@ -2520,8 +2508,9 @@ class _PlatformSearchDownloadModalState
       });
     } catch (e) {
       if (!mounted) return;
-      if (kind == DownloadKind.video &&
-          openInstagramBrowserFallback(context, e, text, autoDownload: false)) {
+      if ((kind == DownloadKind.video ||
+              DownloadExceptionHandler.isAccessRestricted(e)) &&
+          openInstagramBrowserFallback(context, e, text)) {
         setState(() {
           _searching = false;
           _statusMessage = null;
@@ -2811,12 +2800,12 @@ class _PlatformSearchDownloadModalState
       );
     } catch (error) {
       if (rootNavigator.mounted &&
-          kind == DownloadKind.video &&
+          (kind == DownloadKind.video ||
+              DownloadExceptionHandler.isAccessRestricted(error)) &&
           openInstagramBrowserFallback(
             rootNavigator.context,
             error,
             cleanText,
-            applyWatermark: applyWatermark,
           )) {
         if (mounted) {
           setState(() {

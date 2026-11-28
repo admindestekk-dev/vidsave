@@ -369,78 +369,129 @@ void main() {
       'https://www.tiktok.com/@user/video/12345': DownloadKind.video,
       'https://www.instagram.com/reel/abc/': DownloadKind.audio,
     }.entries) {
-      testWidgets('routes ${entry.key} ${entry.value} directly to WebView', (
-        tester,
-      ) async {
-        var requests = 0;
+      testWidgets(
+        'uses the backend before offering browser fallback for ${entry.key}',
+        (tester) async {
+          var requests = 0;
+          final dio = Dio();
+          dio.interceptors.add(
+            InterceptorsWrapper(
+              onRequest: (options, handler) {
+                requests++;
+                handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 403,
+                    data: {
+                      'status': 'error',
+                      'error': {'message': 'Erişim kısıtlandı.'},
+                    },
+                  ),
+                );
+              },
+            ),
+          );
+          ApiService.setInstance(
+            ApiService(
+              dioClient: dio,
+              settingsStore: const _SettingsStore(
+                BackendSettings(baseUrl: 'https://backend.example'),
+              ),
+            ),
+          );
+          addTearDown(() => ApiService.setInstance(ApiService()));
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(body: QuickDownloadWindow(initialUrl: entry.key)),
+            ),
+          );
+          await tester.tap(
+            find.text(
+              entry.value == DownloadKind.audio ? 'MP3 İndir' : 'Video İndir',
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(requests, 1);
+          expect(find.text('Erişim kısıtlaması'), findsOneWidget);
+          expect(find.text('Tarayıcıda Aç'), findsOneWidget);
+          expect(find.byType(InAppMediaBrowserScreen), findsNothing);
+
+          await tester.tap(find.text('Tarayıcıda Aç'));
+          await tester.pumpAndSettle();
+          final browser = tester.widget<InAppMediaBrowserScreen>(
+            find.byType(InAppMediaBrowserScreen),
+          );
+          expect(browser.initialUrl, entry.key);
+          expect(browser.automaticSocialKind, isNull);
+          expect(browser.enableMediaDetection, isFalse);
+          expect(requests, 1);
+        },
+      );
+    }
+
+    testWidgets(
+      'Instagram access restriction requires explicit browser choice',
+      (tester) async {
         final dio = Dio();
-        dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
-          requests++;
-          handler.reject(DioException(requestOptions: options));
-        }));
-        ApiService.setInstance(ApiService(dioClient: dio));
+        var requests = 0;
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              requests++;
+              handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 403,
+                  data: {
+                    'status': 'error',
+                    'error': {
+                      'code': 'INSTAGRAM_LOGIN_REQUIRED',
+                      'message': 'Instagram oturumu gerekli.',
+                    },
+                  },
+                ),
+              );
+            },
+          ),
+        );
+        ApiService.setInstance(
+          ApiService(
+            dioClient: dio,
+            settingsStore: const _SettingsStore(
+              BackendSettings(baseUrl: 'https://backend.example'),
+            ),
+          ),
+        );
         addTearDown(() => ApiService.setInstance(ApiService()));
-        await tester.pumpWidget(MaterialApp(
-          home: Scaffold(body: QuickDownloadWindow(initialUrl: entry.key)),
-        ));
-        await tester.tap(find.text(entry.value == DownloadKind.audio
-            ? 'MP3 İndir'
-            : 'Video İndir'));
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: QuickDownloadWindow(
+                initialUrl: 'https://instagram.com/reel/abc/',
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Video İndir'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Erişim kısıtlaması'), findsOneWidget);
+        expect(find.text('Tarayıcıda Aç'), findsOneWidget);
+        expect(find.byType(InAppMediaBrowserScreen), findsNothing);
+        expect(requests, 1);
+
+        await tester.tap(find.text('Tarayıcıda Aç'));
         await tester.pumpAndSettle();
         final browser = tester.widget<InAppMediaBrowserScreen>(
           find.byType(InAppMediaBrowserScreen),
         );
-        expect(browser.initialUrl, entry.key);
-        expect(browser.automaticSocialKind, entry.value);
-        expect(requests, 0);
-      });
-    }
-
-    testWidgets('Instagram opens the in-app browser without a backend request', (
-      tester,
-    ) async {
-      final dio = Dio();
-      var requests = 0;
-      dio.interceptors.add(InterceptorsWrapper(
-        onRequest: (options, handler) {
-          requests++;
-          handler.resolve(Response(
-            requestOptions: options,
-            statusCode: 403,
-            data: {
-              'status': 'error',
-              'error': {
-                'code': 'INSTAGRAM_LOGIN_REQUIRED',
-                'message': 'Instagram oturumu gerekli.',
-              },
-            },
-          ));
-        },
-      ));
-      ApiService.setInstance(ApiService(
-        dioClient: dio,
-        settingsStore: const _SettingsStore(
-          BackendSettings(baseUrl: 'https://backend.example'),
-        ),
-      ));
-      addTearDown(() => ApiService.setInstance(ApiService()));
-      await tester.pumpWidget(const MaterialApp(
-        home: Scaffold(
-          body: QuickDownloadWindow(initialUrl: 'https://instagram.com/reel/abc/'),
-        ),
-      ));
-
-      await tester.tap(find.text('Video İndir'));
-      await tester.pumpAndSettle();
-
-      final browser = tester.widget<InAppMediaBrowserScreen>(
-        find.byType(InAppMediaBrowserScreen),
-      );
-      expect(browser.initialUrl, 'https://instagram.com/reel/abc/');
-      expect(browser.automaticSocialKind, DownloadKind.video);
-      expect(requests, 0);
-      expect(find.text('Instagram oturumu gerekli.'), findsNothing);
-    });
+        expect(browser.initialUrl, 'https://instagram.com/reel/abc/');
+        expect(browser.automaticSocialKind, isNull);
+        expect(browser.enableMediaDetection, isFalse);
+        expect(requests, 1);
+      },
+    );
 
     testWidgets('Renders input field, Video İndir, and MP3 İndir buttons', (
       tester,

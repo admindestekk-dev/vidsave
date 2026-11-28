@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.app.DownloadManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
@@ -55,10 +56,19 @@ class MainActivity : FlutterActivity() {
         private const val WATERMARK_CHANNEL = "vidsave/video_watermark"
         private const val OVERLAY_CHANNEL = "vidsave/external_app_download_overlay"
         private const val WRITE_STORAGE_REQUEST = 4207
+        private const val BROWSER_DOWNLOAD_PERMISSION_REQUEST = 4208
     }
 
     private var pendingLegacyExport: Pair<String, String>? = null
     private var pendingLegacyResult: MethodChannel.Result? = null
+    private data class PendingBrowserDownload(
+        val url: String,
+        val fileName: String,
+        val mimeType: String?,
+        val userAgent: String?,
+    )
+    private var pendingBrowserDownload: PendingBrowserDownload? = null
+    private var pendingBrowserDownloadResult: MethodChannel.Result? = null
     private var pendingOverlayDownloadUrl: String? = null
     private var pendingOverlayOpenDownload: Boolean = false
     private var watermarkInProgress = false
@@ -72,6 +82,49 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             DOWNLOADS_CHANNEL,
         ).setMethodCallHandler { call, result ->
+            if (call.method == "enqueueBrowserDownload") {
+                val url = call.argument<String>("url")
+                val fileName = call.argument<String>("fileName")
+                if (url.isNullOrBlank() || fileName.isNullOrBlank()) {
+                    result.error("invalid_arguments", "İndirme adresi veya dosya adı eksik.", null)
+                    return@setMethodCallHandler
+                }
+                val parsedUri = Uri.parse(url)
+                if (parsedUri.scheme !in setOf("http", "https") || parsedUri.host.isNullOrBlank()) {
+                    result.error("invalid_url", "Yalnızca HTTP(S) bağlantıları indirilebilir.", null)
+                    return@setMethodCallHandler
+                }
+                if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+                    checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    if (pendingLegacyResult != null || pendingBrowserDownloadResult != null) {
+                        result.error("download_in_progress", "Başka bir kayıt işlemi sürüyor.", null)
+                        return@setMethodCallHandler
+                    }
+                    pendingBrowserDownload = PendingBrowserDownload(
+                        url = url,
+                        fileName = fileName,
+                        mimeType = call.argument<String>("mimeType"),
+                        userAgent = call.argument<String>("userAgent"),
+                    )
+                    pendingBrowserDownloadResult = result
+                    requestPermissions(
+                        arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                        BROWSER_DOWNLOAD_PERMISSION_REQUEST,
+                    )
+                    return@setMethodCallHandler
+                }
+                enqueueBrowserDownload(
+                    url = url,
+                    requestedName = fileName,
+                    requestedMimeType = call.argument<String>("mimeType"),
+                    userAgent = call.argument<String>("userAgent"),
+                    result = result,
+                )
+                return@setMethodCallHandler
+            }
+
             if (call.method != "saveToDownloads") {
                 result.notImplemented()
                 return@setMethodCallHandler
@@ -88,7 +141,7 @@ class MainActivity : FlutterActivity() {
                 checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
                 PackageManager.PERMISSION_GRANTED
             ) {
-                if (pendingLegacyResult != null) {
+                if (pendingLegacyResult != null || pendingBrowserDownloadResult != null) {
                     result.error("export_in_progress", "Başka bir kayıt işlemi sürüyor.", null)
                     return@setMethodCallHandler
                 }
@@ -377,6 +430,28 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == BROWSER_DOWNLOAD_PERMISSION_REQUEST) {
+            val result = pendingBrowserDownloadResult ?: return
+            val request = pendingBrowserDownload
+            pendingBrowserDownloadResult = null
+            pendingBrowserDownload = null
+            if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) {
+                result.error("permission_denied", "İndirilenler klasörüne kayıt izni verilmedi.", null)
+                return
+            }
+            if (request == null) {
+                result.error("invalid_request", "İndirme isteği bulunamadı.", null)
+                return
+            }
+            enqueueBrowserDownload(
+                url = request.url,
+                requestedName = request.fileName,
+                requestedMimeType = request.mimeType,
+                userAgent = request.userAgent,
+                result = result,
+            )
+            return
+        }
         if (requestCode != WRITE_STORAGE_REQUEST) return
 
         val result = pendingLegacyResult ?: return
@@ -392,6 +467,70 @@ class MainActivity : FlutterActivity() {
             return
         }
         exportFile(request.first, request.second, result)
+    }
+
+    private fun enqueueBrowserDownload(
+        url: String,
+        requestedName: String,
+        requestedMimeType: String?,
+        userAgent: String?,
+        result: MethodChannel.Result,
+    ) {
+        try {
+            val uri = Uri.parse(url)
+            require(uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) {
+                "Yalnızca HTTP(S) bağlantıları indirilebilir."
+            }
+            val safeName = requestedName
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .replace(Regex("""[\\/:*?"<>|\r\n\t]+"""), "_")
+                .trim()
+                .ifBlank { "vidsave_media" }
+            val downloadDirectory = Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS,
+            )
+            val uniqueName = uniqueDownloadName(downloadDirectory, safeName)
+            val mimeType = requestedMimeType
+                ?.takeIf { it.contains('/') && !it.contains('\n') && !it.contains('\r') }
+                ?: mimeTypeFor(uniqueName)
+
+            val request = DownloadManager.Request(uri)
+                .setTitle(uniqueName)
+                .setDescription("VidSave medya indirmesi")
+                .setNotificationVisibility(
+                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED,
+                )
+                .setDestinationInExternalPublicDir(
+                    Environment.DIRECTORY_DOWNLOADS,
+                    uniqueName,
+                )
+                .setAllowedOverMetered(true)
+                .setAllowedOverRoaming(false)
+                .setMimeType(mimeType)
+            userAgent
+                ?.takeIf { it.isNotBlank() && !it.contains('\n') && !it.contains('\r') }
+                ?.let { request.addRequestHeader("User-Agent", it) }
+
+            val downloadId = (getSystemService(DOWNLOAD_SERVICE) as DownloadManager)
+                .enqueue(request)
+            result.success(downloadId)
+        } catch (error: Exception) {
+            result.error(
+                "download_enqueue_failed",
+                error.message ?: "İndirme başlatılamadı.",
+                null,
+            )
+        }
+    }
+
+    private fun uniqueDownloadName(directory: File, fileName: String): String {
+        var candidate = fileName
+        var index = 1
+        while (File(directory, candidate).exists()) {
+            candidate = numberedName(fileName, index++)
+        }
+        return candidate
     }
 
     @androidx.annotation.OptIn(UnstableApi::class)

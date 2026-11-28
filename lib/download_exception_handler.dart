@@ -46,6 +46,9 @@ class DownloadExceptionHandler {
 
     // 1. Zaten özelleştirilmiş çözücü ve indirme istisnaları
     if (error is ApiException) {
+      if (error.isAccessRestricted) {
+        return 'Kaynağa erişim kısıtlandı (HTTP ${error.statusCode}).';
+      }
       return error.message;
     }
     if (error is MediaVerificationException) {
@@ -68,9 +71,8 @@ class DownloadExceptionHandler {
               'Bağlantı zaman aşımına uğradı. Ağ bağlantınızı kontrol edin.';
         case DioExceptionType.badResponse:
           final statusCode = error.response?.statusCode;
-          if (statusCode == 403) {
-            return l10n?.text('err_access_denied') ??
-                'Erişim reddedildi veya içerik korumalı (403 Forbidden).';
+          if (statusCode == 401 || statusCode == 403) {
+            return 'Kaynağa erişim kısıtlandı (HTTP $statusCode).';
           }
           if (statusCode == 404) {
             return l10n?.text('err_not_found') ??
@@ -127,6 +129,57 @@ class DownloadExceptionHandler {
 
     return l10n?.text('err_download_failed') ??
         'İndirme tamamlanamadı. Lütfen bağlantıyı kontrol edin.';
+  }
+
+  static bool isAccessRestricted(Object? error) =>
+      (error is ApiException && error.isAccessRestricted) ||
+      (error is DioException &&
+          (error.response?.statusCode == 401 ||
+              error.response?.statusCode == 403));
+
+  static Future<void> showAccessRestrictedDialog(
+    BuildContext context, {
+    required Object error,
+    required VoidCallback onOpenBrowser,
+  }) async {
+    if (!context.mounted) return;
+    final statusCode = error is ApiException
+        ? error.statusCode
+        : error is DioException
+        ? error.response?.statusCode
+        : null;
+    final message = statusCode == null
+        ? '${getFriendlyMessage(error, context)} İsterseniz bağlantıyı uygulama '
+              'içi tarayıcıda açabilirsiniz.'
+        : 'Kaynağa erişim kısıtlandı (HTTP $statusCode). İsterseniz bağlantıyı '
+              'uygulama içi tarayıcıda açabilirsiniz.';
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        icon: const Icon(
+          Icons.lock_outline_rounded,
+          color: Color(0xFFFF5436),
+          size: 32,
+        ),
+        title: const Text('Erişim kısıtlaması'),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Kapat'),
+          ),
+          FilledButton.icon(
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              onOpenBrowser();
+            },
+            icon: const Icon(Icons.open_in_browser_rounded),
+            label: const Text('Tarayıcıda Aç'),
+          ),
+        ],
+      ),
+    );
   }
 
   /// Herhangi bir bilinmeyen hatayı kontrollü bir MediaResolverException'a dönüştürür

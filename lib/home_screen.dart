@@ -755,16 +755,6 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
       await AdmobService.instance.showRewardedAdOrBypass(
         onRewardEarned: () async {
           if (!mounted) return;
-          if (openSocialBrowserDownload(
-            context,
-            cleanedUrl,
-            kind: type.toLowerCase() == 'mp3' || type.toLowerCase() == 'audio'
-                ? DownloadKind.audio
-                : DownloadKind.video,
-            applyWatermark: applyWatermark,
-          )) {
-            return;
-          }
           await _executeServerDownload(
             rawUrl,
             type,
@@ -810,48 +800,54 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
         (type.toLowerCase() == 'mp3' || type.toLowerCase() == 'audio')
         ? 'mp3'
         : 'video';
-    try {
-      final analyzeResult = await ApiService.instance.analyze(
-        url: rawUrl,
-        type: normalizedType,
-      );
-
-      if (mounted) {
-        setState(() {
-          _videoTitle = analyzeResult.title.isNotEmpty
-              ? analyzeResult.title
-              : null;
-          _videoThumbnail =
-              (analyzeResult.thumbnail != null &&
-                  analyzeResult.thumbnail!.isNotEmpty)
-              ? analyzeResult.thumbnail
-              : null;
-          _videoDuration = analyzeResult.duration;
-          _activeTitle = _videoTitle;
-        });
-        widget.onPreviewResolved?.call(
-          _videoTitle,
-          _videoThumbnail,
-          _videoDuration,
+    final normalizedUrl = evrenselTemizUrl(rawUrl);
+    final parsedUrl = Uri.tryParse(normalizedUrl);
+    final isDirectMedia =
+        parsedUrl != null &&
+        isDirectMediaUrlForKind(
+          parsedUrl,
+          normalizedType == 'mp3' ? DownloadKind.audio : DownloadKind.video,
         );
+    if (!isDirectMedia) {
+      try {
+        final analyzeResult = await ApiService.instance.analyze(
+          url: rawUrl,
+          type: normalizedType,
+        );
+
+        if (mounted) {
+          setState(() {
+            _videoTitle = analyzeResult.title.isNotEmpty
+                ? analyzeResult.title
+                : null;
+            _videoThumbnail =
+                (analyzeResult.thumbnail != null &&
+                    analyzeResult.thumbnail!.isNotEmpty)
+                ? analyzeResult.thumbnail
+                : null;
+            _videoDuration = analyzeResult.duration;
+            _activeTitle = _videoTitle;
+          });
+          widget.onPreviewResolved?.call(
+            _videoTitle,
+            _videoThumbnail,
+            _videoDuration,
+          );
+        }
+      } catch (analyzeErr) {
+        if (mounted &&
+            (normalizedType == 'video' ||
+                DownloadExceptionHandler.isAccessRestricted(analyzeErr)) &&
+            openInstagramBrowserFallback(context, analyzeErr, rawUrl)) {
+          setState(() {
+            _isAnalyzing = false;
+            _isDownloading = false;
+            _statusMessage = '';
+          });
+          return;
+        }
+        debugPrint('QuickDownloadWindow analiz ön denemesi: $analyzeErr');
       }
-    } catch (analyzeErr) {
-      if (mounted &&
-          normalizedType == 'video' &&
-          openInstagramBrowserFallback(
-            context,
-            analyzeErr,
-            rawUrl,
-            applyWatermark: applyWatermark,
-          )) {
-        setState(() {
-          _isAnalyzing = false;
-          _isDownloading = false;
-          _statusMessage = '';
-        });
-        return;
-      }
-      debugPrint('QuickDownloadWindow analiz ön denemesi: $analyzeErr');
     }
 
     if (!mounted) return;
@@ -944,13 +940,9 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
       debugPrint('QuickDownloadWindow download error: $e');
 
       if (rootNavigator.mounted &&
-          normalizedType == 'video' &&
-          openInstagramBrowserFallback(
-            rootNavigator.context,
-            e,
-            rawUrl,
-            applyWatermark: applyWatermark,
-          )) {
+          (normalizedType == 'video' ||
+              DownloadExceptionHandler.isAccessRestricted(e)) &&
+          openInstagramBrowserFallback(rootNavigator.context, e, rawUrl)) {
         if (mounted) {
           setState(() {
             _isAnalyzing = false;

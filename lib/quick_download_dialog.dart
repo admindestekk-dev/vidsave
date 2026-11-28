@@ -418,7 +418,8 @@ class _QuickDownloadDialogState extends State<QuickDownloadDialog> {
     } catch (e, stack) {
       debugPrint('QuickDownloadDialog download error: $e\n$stack');
       if (rootNavigator.mounted &&
-          kind == DownloadKind.video &&
+          (kind == DownloadKind.video ||
+              DownloadExceptionHandler.isAccessRestricted(e)) &&
           openInstagramBrowserFallback(rootNavigator.context, e, targetUrl)) {
         if (mounted) {
           setState(() {
