@@ -145,7 +145,7 @@ class DownloadManager {
   }
 
   void failTask(String id) {
-    final task = _tasks.remove(id);
+    final task = _tasks[id];
     if (task != null) {
       task.status = DownloadTaskStatus.failed;
       _notify();

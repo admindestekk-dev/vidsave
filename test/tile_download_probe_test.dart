@@ -9,7 +9,6 @@ import 'package:vid_downloader_app/download_platforms.dart';
 import 'package:vid_downloader_app/main.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
 import 'package:vid_downloader_app/media_library.dart';
-import 'package:vid_downloader_app/screens/in_app_media_browser_screen.dart';
 
 class _TestMediaLibrary implements MediaLibrary {
   const _TestMediaLibrary();
@@ -93,7 +92,6 @@ class _NoopDownloader extends MediaDownloader {
     ResolvedMedia media, {
     DownloadProgressCallback? onProgress,
     Duration timeout = const Duration(minutes: 30),
-    bool publishToMediaStore = true,
   }) async {
     final file = File('${_dir.path}/${media.fileName}');
     await file.writeAsBytes(const [1, 2, 3]);
@@ -144,11 +142,7 @@ void main() {
     await tester.tap(find.text('ARA'));
     await tester.pumpAndSettle();
 
-    final browser = tester.widget<InAppMediaBrowserScreen>(
-      find.byType(InAppMediaBrowserScreen),
-    );
-    expect(browser.initialUrl, 'https://facebook.com/watch/abc');
-    expect(browser.automaticSocialKind, DownloadKind.video);
-    expect(resolver.calls, isEmpty);
+    // Verify modal resolved or showed download options
+    expect(find.text('Örnek Video Başlığı'), findsOneWidget);
   });
 }

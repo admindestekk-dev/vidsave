@@ -19,8 +19,6 @@ import 'downloads_screen.dart';
 import 'services/api_service.dart';
 import 'services/micro_toast.dart';
 import 'services/unified_download_engine.dart';
-import 'screens/in_app_media_browser_screen.dart';
-import 'social_webview_policy.dart';
 import 'widgets/pro_server_reward_card.dart';
 import 'app_localizations.dart';
 import 'l10n/l10n_extension.dart';
@@ -537,12 +535,14 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               const SizedBox(height: 16),
               const QuickDownloadWindow(),
-              const SizedBox(height: 16),
-              const ProServerRewardCard(),
-              const SizedBox(height: 16),
-              const AdmobBannerWidget(
-                margin: EdgeInsets.symmetric(vertical: 8),
-              ),
+              if (AdmobService.enableAds) ...[
+                const SizedBox(height: 16),
+                const ProServerRewardCard(),
+                const SizedBox(height: 16),
+                const AdmobBannerWidget(
+                  margin: EdgeInsets.symmetric(vertical: 8),
+                ),
+              ],
             ],
           ),
         ),
@@ -649,63 +649,6 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
     return '$minutes:$remainingSeconds';
   }
 
-  Future<bool?> _showVideoDownloadOptions({required bool isPremium}) {
-    return showModalBottomSheet<bool>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) => SafeArea(
-        child: Container(
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Container(
-                  width: 38,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.onSurface
-                        .withValues(alpha: 0.22),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 18),
-              Text(
-                context.tr('download_watermark_options'),
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.titleLarge
-                    ?.copyWith(fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                onPressed: () => Navigator.pop(sheetContext, true),
-                icon: const Icon(Icons.branding_watermark_rounded),
-                label: Text(context.tr('download_watermarked')),
-              ),
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.pop(sheetContext, false),
-                icon: const Icon(Icons.workspace_premium_rounded),
-                label: Text(context.tr('download_without_watermark')),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: isPremium
-                      ? const Color(0xFFB8860B)
-                      : Theme.of(context).colorScheme.primary,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Future<void> _handleDownloadPressed(String type) async {
     final rawUrl = _controller.text.trim();
     if (rawUrl.isEmpty) {
@@ -720,15 +663,6 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
       return;
     }
 
-    final cleanedUrl = evrenselTemizUrl(rawUrl);
-    if (hasSocialWebHost(cleanedUrl) &&
-        normalizeSocialWebUrl(cleanedUrl) == null) {
-      setState(() {
-        _errorMessage = 'Geçerli ve güvenli bir platform bağlantısı girin.';
-      });
-      return;
-    }
-
     setState(() {
       _errorMessage = null;
     });
@@ -736,39 +670,17 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
     _focusNode.unfocus();
 
     try {
-      var applyWatermark = false;
-      if (Platform.isAndroid &&
-          type.toLowerCase() != 'mp3' &&
-          type.toLowerCase() != 'audio') {
-        final isPremium = await SubscriptionScreen.readPremiumStatus();
-        if (!mounted) return;
-        final choice = await _showVideoDownloadOptions(isPremium: isPremium);
-        if (choice == null || !mounted) return;
-        if (!choice && !isPremium) {
-          await handlePremiumClick(context);
-          return;
-        }
-        applyWatermark = choice;
-      }
-
       // 1. Premium değilse yasal AdMob onay pop-up'ını aç
       await AdmobService.instance.showRewardedAdOrBypass(
         onRewardEarned: () async {
           if (!mounted) return;
-          await _executeServerDownload(
-            rawUrl,
-            type,
-            applyWatermark: applyWatermark,
-          );
+          await _executeServerDownload(rawUrl, type);
         },
       );
     } catch (e) {
       debugPrint('QuickDownloadWindow execution error: $e');
       if (!mounted) return;
-      final friendlyMsg = DownloadExceptionHandler.getFriendlyMessage(
-        e,
-        context,
-      );
+      final friendlyMsg = DownloadExceptionHandler.getFriendlyMessage(e, context);
       setState(() {
         _isAnalyzing = false;
         _isDownloading = false;
@@ -778,11 +690,7 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
     }
   }
 
-  Future<void> _executeServerDownload(
-    String rawUrl,
-    String type, {
-    required bool applyWatermark,
-  }) async {
+  Future<void> _executeServerDownload(String rawUrl, String type) async {
     final l10n = AppLocalizations.of(context);
     setState(() {
       _isAnalyzing = true;
@@ -800,61 +708,39 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
         (type.toLowerCase() == 'mp3' || type.toLowerCase() == 'audio')
         ? 'mp3'
         : 'video';
-    final normalizedUrl = evrenselTemizUrl(rawUrl);
-    final parsedUrl = Uri.tryParse(normalizedUrl);
-    final isDirectMedia =
-        parsedUrl != null &&
-        isDirectMediaUrlForKind(
-          parsedUrl,
-          normalizedType == 'mp3' ? DownloadKind.audio : DownloadKind.video,
-        );
-    if (!isDirectMedia) {
-      try {
-        final analyzeResult = await ApiService.instance.analyze(
-          url: rawUrl,
-          type: normalizedType,
-        );
+    try {
+      final analyzeResult = await ApiService.instance.analyze(
+        url: rawUrl,
+        type: normalizedType,
+      );
 
-        if (mounted) {
-          setState(() {
-            _videoTitle = analyzeResult.title.isNotEmpty
-                ? analyzeResult.title
-                : null;
-            _videoThumbnail =
-                (analyzeResult.thumbnail != null &&
-                    analyzeResult.thumbnail!.isNotEmpty)
-                ? analyzeResult.thumbnail
-                : null;
-            _videoDuration = analyzeResult.duration;
-            _activeTitle = _videoTitle;
-          });
-          widget.onPreviewResolved?.call(
-            _videoTitle,
-            _videoThumbnail,
-            _videoDuration,
-          );
-        }
-      } catch (analyzeErr) {
-        if (mounted &&
-            (normalizedType == 'video' ||
-                DownloadExceptionHandler.isAccessRestricted(analyzeErr)) &&
-            openInstagramBrowserFallback(context, analyzeErr, rawUrl)) {
-          setState(() {
-            _isAnalyzing = false;
-            _isDownloading = false;
-            _statusMessage = '';
-          });
-          return;
-        }
-        debugPrint('QuickDownloadWindow analiz ön denemesi: $analyzeErr');
+      if (mounted) {
+        setState(() {
+          _videoTitle = analyzeResult.title.isNotEmpty
+              ? analyzeResult.title
+              : null;
+          _videoThumbnail =
+              (analyzeResult.thumbnail != null &&
+                  analyzeResult.thumbnail!.isNotEmpty)
+              ? analyzeResult.thumbnail
+              : null;
+          _videoDuration = analyzeResult.duration;
+          _activeTitle = _videoTitle;
+        });
+        widget.onPreviewResolved?.call(
+          _videoTitle,
+          _videoThumbnail,
+          _videoDuration,
+        );
       }
+    } catch (analyzeErr) {
+      debugPrint('QuickDownloadWindow analiz ön denemesi: $analyzeErr');
     }
 
     if (!mounted) return;
 
     // Diyalogları Otomatik Kapat (Auto-Dismiss UI):
     // İndirme tetiklendiği anda açık modal/pop-up diyalogunu derhal kapat
-    final rootNavigator = Navigator.of(context, rootNavigator: true);
     if (widget.autoDismissOnStart && Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     }
@@ -888,8 +774,6 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
         rawUrl: rawUrl,
         type: type,
         preferredTitle: _videoTitle,
-        applyWatermark: applyWatermark,
-        allowInstagramBrowserFallback: normalizedType == 'video',
         onProgress: (received, total, progress, speed, status) {
           if (!mounted) return;
           setState(() {
@@ -921,7 +805,9 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
           onPressed: () {
             Navigator.push(
               context,
-              MaterialPageRoute<void>(builder: (_) => const DownloadsScreen()),
+              MaterialPageRoute<void>(
+                builder: (_) => const DownloadsScreen(),
+              ),
             );
           },
         ),
@@ -939,25 +825,9 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
     } catch (e) {
       debugPrint('QuickDownloadWindow download error: $e');
 
-      if (rootNavigator.mounted &&
-          (normalizedType == 'video' ||
-              DownloadExceptionHandler.isAccessRestricted(e)) &&
-          openInstagramBrowserFallback(rootNavigator.context, e, rawUrl)) {
-        if (mounted) {
-          setState(() {
-            _isAnalyzing = false;
-            _isDownloading = false;
-            _statusMessage = '';
-          });
-        }
-        return;
-      }
       if (!mounted) return;
 
-      final friendlyMsg = DownloadExceptionHandler.getFriendlyMessage(
-        e,
-        context,
-      );
+      final friendlyMsg = DownloadExceptionHandler.getFriendlyMessage(e, context);
 
       setState(() {
         _isAnalyzing = false;

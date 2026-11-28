@@ -13,9 +13,7 @@ import '../download_notification_service.dart';
 import '../ffmpeg_service.dart';
 import '../media_downloader.dart';
 import '../storage_service.dart';
-import '../subscription_screen.dart';
 import 'api_service.dart';
-import 'android_video_watermarker.dart';
 import 'download_manager.dart';
 import '../youtube_restriction.dart';
 import 'pro_server_reward_service.dart';
@@ -50,11 +48,7 @@ class UnifiedDownloadEngine {
         fallbackResolver is! BackendMediaResolver &&
         fallbackResolver is! ClientMediaResolver;
 
-    final parsedUri = Uri.tryParse(cleanUrl);
-    final isDirectMedia =
-        parsedUri != null && isDirectMediaUrlForKind(parsedUri, kind);
-
-    if (isUrl && !isDirectMedia && !isCustomTestResolver) {
+    if (isUrl && !isCustomTestResolver) {
       try {
         final analyzeResult = await ApiService.instance.analyze(
           url: cleanUrl,
@@ -89,12 +83,6 @@ class UnifiedDownloadEngine {
           qualities: qualities,
         );
       } catch (e) {
-        if (e is ApiException &&
-            (e.isAccessRestricted ||
-                (kind == DownloadKind.video &&
-                    e.code == 'INSTAGRAM_LOGIN_REQUIRED'))) {
-          rethrow;
-        }
         debugPrint(
           'UnifiedDownloadEngine: Sunucu önizlemesi yapılamadı ($e), yedek motora geçiliyor...',
         );
@@ -122,7 +110,6 @@ class UnifiedDownloadEngine {
     double? startTime,
     double? endTime,
     String? audioEffect,
-    bool applyWatermark = true,
     void Function(
       int received,
       int? total,
@@ -137,7 +124,6 @@ class UnifiedDownloadEngine {
     bool showSystemNotifications = true,
     bool countForInterstitial = true,
     bool showInterstitialOnCompletion = true,
-    bool allowInstagramBrowserFallback = false,
   }) async {
     final extractedUrl = ClipboardAutoDownloadService.extractUrl(rawUrl);
     final urlToDownload = (extractedUrl != null && extractedUrl.isNotEmpty)
@@ -154,18 +140,6 @@ class UnifiedDownloadEngine {
         type.toLowerCase() == 'picture' ||
         type.toLowerCase() == 'foto';
     final normalizedType = isAudio ? 'mp3' : (isPhoto ? 'photo' : 'video');
-    final isVideo = !isAudio && !isPhoto;
-    final requestedKind = isAudio
-        ? DownloadKind.audio
-        : (isPhoto ? DownloadKind.photo : DownloadKind.video);
-    final isPremium = isVideo
-        ? await SubscriptionScreen.readPremiumStatus()
-        : false;
-    if (isVideo && !applyWatermark && !isPremium) {
-      throw StateError('Filigransız indirme Premium aboneliği gerektirir.');
-    }
-    final shouldWatermark =
-        Platform.isAndroid && isVideo && applyWatermark && !isPremium;
 
     final notifService = DownloadNotificationService.instance;
     final notificationId = notifService.allocateNotificationId();
@@ -199,26 +173,16 @@ class UnifiedDownloadEngine {
           fallbackResolver is! BackendMediaResolver &&
           fallbackResolver is! ClientMediaResolver;
       final targetUri = Uri.tryParse(targetUrl);
-      final isDirectInput =
-          targetUri != null &&
-          isDirectMediaUrlForKind(targetUri, requestedKind);
 
       AnalyzeResult? analyzeResult;
-      if (!isCustomTestResolver && !isDirectInput) {
+      if (!isCustomTestResolver &&
+          (targetUri == null || !isDirectMediaUrl(targetUri))) {
         try {
           analyzeResult = await ApiService.instance.analyze(
             url: targetUrl,
             type: normalizedType,
           );
         } catch (serverErr) {
-          if (allowInstagramBrowserFallback &&
-              serverErr is ApiException &&
-              serverErr.code == 'INSTAGRAM_LOGIN_REQUIRED') {
-            rethrow;
-          }
-          if (serverErr is ApiException && serverErr.isAccessRestricted) {
-            rethrow;
-          }
           debugPrint(
             'UnifiedDownloadEngine: Sunucu analizi yapılamadı ($serverErr), cihaz içi lokal motora geçiliyor...',
           );
@@ -375,15 +339,14 @@ class UnifiedDownloadEngine {
                   .split(Platform.pathSeparator)
                   .last;
             } catch (convErr) {
+              // Keep the untouched download with its real container (m4a/aac/
+              // opus). Renaming those bytes to .mp3 produces a track that most
+              // players refuse to play.
               debugPrint(
-                'UnifiedDownloadEngine Stage 1 MP3 conversion failed: $convErr',
+                'UnifiedDownloadEngine Stage 1 MP3 conversion failed, keeping '
+                'the original container: $convErr',
               );
-              rethrow;
             }
-          }
-
-          if (shouldWatermark) {
-            downloadedFile = await _applyVideoWatermark(downloadedFile);
           }
 
           // Veritabanına kaydet
@@ -434,13 +397,6 @@ class UnifiedDownloadEngine {
           }
           return downloadedFile;
         } catch (serverStreamErr) {
-          if (serverStreamErr is _WatermarkProcessingException) {
-            rethrow;
-          }
-          if (serverStreamErr is ApiException &&
-              serverStreamErr.isAccessRestricted) {
-            rethrow;
-          }
           debugPrint(
             'UnifiedDownloadEngine: Sunucu akış indirmesi başarısız oldu ($serverStreamErr). Cihaz içi emniyet motoruna geçiliyor...',
           );
@@ -450,6 +406,9 @@ class UnifiedDownloadEngine {
       // -----------------------------------------------------------------------
       // 2. AŞAMA: CİHAZ İÇİ EMNİYET MOTORU (ClientMediaResolver & MediaDownloader)
       // -----------------------------------------------------------------------
+      final kind = isAudio
+          ? DownloadKind.audio
+          : (isPhoto ? DownloadKind.photo : DownloadKind.video);
       final effectiveUri = Uri.tryParse(targetUrl) ?? Uri.parse(rawUrl);
 
       final resolver =
@@ -459,7 +418,7 @@ class UnifiedDownloadEngine {
           : ClientMediaResolver();
       final media = await resolver.resolve(
         effectiveUri,
-        requestedKind,
+        kind,
         height: height,
         startTime: startTime,
         endTime: endTime,
@@ -483,7 +442,6 @@ class UnifiedDownloadEngine {
       final downloader = fallbackDownloader ?? MediaDownloader();
       final downloadedFile = await downloader.download(
         media,
-        publishToMediaStore: false,
         onProgress: (received, total) {
           final now = DateTime.now();
           if (lastProgressTime != null && lastReceivedBytes != null) {
@@ -584,15 +542,12 @@ class UnifiedDownloadEngine {
           }
           targetDownloadedFile = converted;
         } catch (convErr) {
+          // As in stage 1: never fake an .mp3 extension, keep the real file.
           debugPrint(
-            'UnifiedDownloadEngine Stage 2 MP3 conversion failed: $convErr',
+            'UnifiedDownloadEngine Stage 2 MP3 conversion failed, keeping the '
+            'original container: $convErr',
           );
-          rethrow;
         }
-      }
-
-      if (shouldWatermark) {
-        targetDownloadedFile = await _applyVideoWatermark(targetDownloadedFile);
       }
 
       await MediaDownloader.publishToMediaStore(targetDownloadedFile);
@@ -643,10 +598,7 @@ class UnifiedDownloadEngine {
     } catch (e) {
       DownloadManager.instance.failTask(taskId);
       debugPrint('UnifiedDownloadEngine download hatası: $e');
-      if (showSystemNotifications &&
-          !(allowInstagramBrowserFallback &&
-              e is ApiException &&
-              e.code == 'INSTAGRAM_LOGIN_REQUIRED')) {
+      if (showSystemNotifications) {
         unawaited(
           notifService.showError(
             id: notificationId,
@@ -658,25 +610,4 @@ class UnifiedDownloadEngine {
       rethrow;
     }
   }
-
-  Future<File> _applyVideoWatermark(File source) async {
-    try {
-      final watermarked = await AndroidVideoWatermarker.apply(source);
-      if (watermarked.path != source.path && await source.exists()) {
-        await source.delete();
-      }
-      return watermarked;
-    } catch (error) {
-      throw _WatermarkProcessingException(error);
-    }
-  }
-}
-
-class _WatermarkProcessingException implements Exception {
-  const _WatermarkProcessingException(this.cause);
-
-  final Object cause;
-
-  @override
-  String toString() => 'Video filigranı uygulanamadı: $cause';
 }

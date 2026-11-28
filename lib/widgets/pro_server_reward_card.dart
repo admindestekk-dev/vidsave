@@ -25,7 +25,7 @@ class _ProServerRewardCardState extends State<ProServerRewardCard> {
   @override
   void initState() {
     super.initState();
-    ProServerRewardService.instance.init();
+    if (AdmobService.enableAds) ProServerRewardService.instance.init();
   }
 
   Future<void> _handleWatchAd() async {
@@ -91,6 +91,7 @@ class _ProServerRewardCardState extends State<ProServerRewardCard> {
 
   @override
   Widget build(BuildContext context) {
+    if (!AdmobService.enableAds) return const SizedBox.shrink();
     final isDark = Theme.of(context).brightness == Brightness.dark;
     const neonOrange = Color(0xFFFF5436);
     const cyanAccent = Color(0xFF20B8C5);

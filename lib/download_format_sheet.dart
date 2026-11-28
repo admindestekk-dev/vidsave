@@ -587,7 +587,7 @@ class _DownloadFormatBottomSheetState extends State<DownloadFormatBottomSheet> {
       return clean;
     }
 
-    Future<String> normalizeStreamUrl(String raw) async {
+    String normalizeStreamUrl(String raw) {
       var url = raw.trim();
       if (url.startsWith('//')) {
         url = 'https:$url';
@@ -595,7 +595,9 @@ class _DownloadFormatBottomSheetState extends State<DownloadFormatBottomSheet> {
           (url.contains('onrender.com') || url.contains('vidsave'))) {
         url = url.replaceFirst('http://', 'https://');
       } else if (url.startsWith('/')) {
-        final base = await ApiService.instance.resolveBaseUrl();
+        final base = ApiService.instance.baseUrl
+            .replaceFirst('http://', 'https://')
+            .replaceAll(RegExp(r'/+$'), '');
         url = '$base$url';
       }
       return cleanCdnStreamUrl(url);
@@ -665,7 +667,7 @@ class _DownloadFormatBottomSheetState extends State<DownloadFormatBottomSheet> {
       }
 
       final resolvedUrl = streamUrl ?? effectiveTarget;
-      final finalPlayUrl = await normalizeStreamUrl(resolvedUrl);
+      final finalPlayUrl = normalizeStreamUrl(resolvedUrl);
 
       final navContext = rootNavigator.context;
       if (!navContext.mounted) return;

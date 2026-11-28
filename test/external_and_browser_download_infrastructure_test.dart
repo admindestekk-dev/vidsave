@@ -1,25 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vid_downloader_app/clipboard_auto_download_service.dart';
-import 'package:vid_downloader_app/media_downloader.dart' as downloader;
 import 'package:vid_downloader_app/universal_scraper.dart';
 
 void main() {
   group('Dış Uygulama ve Tarayıcı İndirme Altyapısı Testleri', () {
-    test('signed URLs retain tildes and the complete signature', () {
-      const url = 'https://cdn.example/video/exp=123~acl=%2Fvideo%2F*~hmac=abc/segment.mp4?token=1';
-      const shared = 'Video: $url';
-      expect(ClipboardAutoDownloadService.extractUrl(shared), url);
-      expect(evrenselTemizUrlShield(shared), url);
-      expect(downloader.evrenselTemizUrl(shared), url);
-    });
-
-    test('escaped query parameters remain in signed media URLs', () {
-      const raw = r'https://cdn.example/video.mp4?expires=123\u0026signature=abc';
-      const expected = 'https://cdn.example/video.mp4?expires=123&signature=abc';
-      expect(evrenselTemizUrlShield(raw), expected);
-      expect(downloader.evrenselTemizUrl(raw), expected);
-    });
-
     test('1. Dış uygulamalardan paylaşılan metinli linkleri başarıyla ayıklar ve temizler', () {
       const sharedInstagram =
           'Harika bir video buldum hemen izle: https://www.instagram.com/reel/C999999/?igsh=abcdef123';

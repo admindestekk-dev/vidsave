@@ -1,25 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vid_downloader_app/download_exception_handler.dart';
-import 'package:vid_downloader_app/media_downloader.dart';
 
 void main() {
   group('FFmpeg ve Platform Sansür / Siber Kalkan Testleri', () {
-    test('Vimeo network failures are not reported as legal restrictions', () {
-      const error = MediaDownloadException(
-        'İndirme yarıda kaldı: Failed host lookup: vod-adaptive-ak.vimeocdn.com',
-      );
-      expect(
-        DownloadExceptionHandler.getFriendlyMessage(error, null),
-        error.message,
-      );
-    });
-
-    test('DownloadExceptionHandler distinguishes processing and access errors', () {
-      const processingMessage =
-          'Medya işlenemedi veya dönüştürülemedi. Lütfen tekrar deneyin.';
-      const accessMessage =
-          'Platform erişimi geçici olarak kısıtladı. Lütfen daha sonra tekrar deneyin.';
+    test('DownloadExceptionHandler FFmpeg rc: 1 ve rate limit hatalarını kurumsal metinle sansürler', () {
+      const corporateMessage =
+          'Yasal kısıtlamalar ve telif hakları politikaları gereği, ilgili platforma ait medyaların indirilmesi kısıtlanmıştır. VidSave; TikTok, Instagram ve Facebook platformlarında Pro bulut gücüyle 7/24 hizmet sunmaya devam etmektedir.';
 
       final ffmpegErr = Exception(
         'FFmpeg MP3 dönüştürme başarısız oldu (rc: 1). failTrace output',
@@ -31,23 +18,23 @@ void main() {
 
       expect(
         DownloadExceptionHandler.getFriendlyMessage(ffmpegErr, null),
-        processingMessage,
+        corporateMessage,
       );
       expect(
         DownloadExceptionHandler.getFriendlyMessage(rateLimitErr, null),
-        accessMessage,
+        corporateMessage,
       );
       expect(
         DownloadExceptionHandler.getFriendlyMessage(botErr, null),
-        accessMessage,
+        corporateMessage,
       );
     });
 
     testWidgets(
-      'hata bildiriminde teknik FFmpeg logu yerine kullanıcı mesajı gösterilir',
+      'hata bildiriminde teknik FFmpeg logu yerine kurumsal metin gösterilir',
       (tester) async {
-        const processingMessage =
-            'Medya işlenemedi veya dönüştürülemedi. Lütfen tekrar deneyin.';
+        const corporateMessage =
+            'Yasal kısıtlamalar ve telif hakları politikaları gereği, ilgili platforma ait medyaların indirilmesi kısıtlanmıştır. VidSave; TikTok, Instagram ve Facebook platformlarında Pro bulut gücüyle 7/24 hizmet sunmaya devam etmektedir.';
 
         await tester.pumpWidget(
           MaterialApp(
@@ -69,7 +56,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
-        expect(find.text(processingMessage), findsAtLeastNWidgets(1));
+        expect(find.text(corporateMessage), findsAtLeastNWidgets(1));
         expect(find.textContaining('rc: 1'), findsNothing);
         expect(find.textContaining('FFmpeg'), findsNothing);
       },

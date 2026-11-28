@@ -33,11 +33,9 @@ import 'video_player_screen.dart';
 import 'auth_gate.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/in_app_media_browser_screen.dart';
-import 'social_webview_policy.dart';
 import 'remote_config_service.dart';
 import 'welcome_screen.dart';
 import 'home_screen.dart';
-import 'subscription_screen.dart';
 import 'admob_banner_widget.dart';
 import 'admob_service.dart';
 import 'services/download_manager.dart';
@@ -952,7 +950,6 @@ class _DownloadPageState extends State<_DownloadPage> {
         rawUrl: source.toString(),
         type: platform.isAudio ? 'mp3' : 'video',
         preferredTitle: notifTitle,
-        allowInstagramBrowserFallback: kind == DownloadKind.video,
         onProgress: (received, total, progress, speed, status) {
           if (!mounted) return;
           setState(() {
@@ -975,18 +972,6 @@ class _DownloadPageState extends State<_DownloadPage> {
       });
     } catch (error, stack) {
       debugPrint('Tile download error: $error\n$stack');
-      if (mounted &&
-          (kind == DownloadKind.video ||
-              DownloadExceptionHandler.isAccessRestricted(error)) &&
-          openInstagramBrowserFallback(context, error, source.toString())) {
-        setState(() {
-          _stateOf(platform)
-            ..busy = false
-            ..progress = null
-            ..status = '';
-        });
-        return;
-      }
       final errorMsg = DownloadExceptionHandler.getFriendlyMessage(
         error,
         context,
@@ -1270,10 +1255,12 @@ class _DownloadPageState extends State<_DownloadPage> {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
-            const AdmobBannerWidget(
-              margin: EdgeInsets.symmetric(vertical: 4),
-            ),
+            if (AdmobService.enableAds) ...[
+              const SizedBox(height: 16),
+              const AdmobBannerWidget(
+                margin: EdgeInsets.symmetric(vertical: 4),
+              ),
+            ],
             const SizedBox(height: 20),
             Text(
               '© ${DateTime.now().year} VidSave. All rights reserved.',
@@ -2435,12 +2422,6 @@ class _PlatformSearchDownloadModalState
       return;
     }
 
-    final kind = widget.platform.isAudio
-        ? DownloadKind.audio
-        : DownloadKind.video;
-    final isDirectMedia =
-        parsed != null && isDirectMediaUrlForKind(parsed, kind);
-
     _focusNode.unfocus();
     setState(() {
       _searching = true;
@@ -2455,7 +2436,7 @@ class _PlatformSearchDownloadModalState
     });
 
     // Platform doğrulama kontrolü: Her platform yalnızca kendi linkini indirebilir
-    if (isUrl && !widget.platform.matchesUrl(text) && !isDirectMedia) {
+    if (isUrl && !widget.platform.matchesUrl(text)) {
       setState(() {
         _searching = false;
         _statusMessage =
@@ -2465,15 +2446,10 @@ class _PlatformSearchDownloadModalState
       return;
     }
 
-    if (isUrl &&
-        hasSocialWebHost(text) && normalizeSocialWebUrl(text) == null) {
-      setState(() {
-        _searching = false;
-        _statusMessage = 'Geçerli ve güvenli bir platform bağlantısı girin.';
-        _statusIsError = true;
-      });
-      return;
-    }
+    final kind = widget.platform.isAudio
+        ? DownloadKind.audio
+        : DownloadKind.video;
+
     // MP3 aramasında bir URL değilse önce /api/ara üzerinden liste araması yap
     if (widget.platform.isAudio && !isUrl) {
       try {
@@ -2508,15 +2484,6 @@ class _PlatformSearchDownloadModalState
       });
     } catch (e) {
       if (!mounted) return;
-      if ((kind == DownloadKind.video ||
-              DownloadExceptionHandler.isAccessRestricted(e)) &&
-          openInstagramBrowserFallback(context, e, text)) {
-        setState(() {
-          _searching = false;
-          _statusMessage = null;
-        });
-        return;
-      }
       final errMsg = switch (e) {
         MediaResolverException(:final message) => message,
         _ => 'Arama başarısız oldu veya video bulunamadı: $e',
@@ -2562,7 +2529,6 @@ class _PlatformSearchDownloadModalState
     final cleanUrl = evrenselTemizUrl(item.url);
     if (checkAndShowYouTubeRestriction(context, cleanUrl)) return;
 
-    final rootNavigator = Navigator.of(context, rootNavigator: true);
     // Diyalogları Otomatik Kapat (Auto-Dismiss UI)
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
@@ -2572,7 +2538,7 @@ class _PlatformSearchDownloadModalState
 
     // Profesyonel Mikro Bildirim (Micro Toast): 2 saniyelik minimal bildirim
     showMicroToast(
-      rootNavigator.context,
+      context,
       message: '${item.baslik} MP3 olarak indiriliyor…',
       isLoading: true,
     );
@@ -2605,18 +2571,17 @@ class _PlatformSearchDownloadModalState
       );
       widget.onDownloaded?.call(DownloadKind.audio);
       final fileName = file.path.split(Platform.pathSeparator).last;
-      if (mounted) {
-        setState(() {
-          _downloading = false;
-          _downloadingUrl = null;
-          _downloadProgress = null;
-          _statusMessage = 'Başarıyla indirildi: $fileName';
-          _statusIsError = false;
-        });
-      }
-      if (!rootNavigator.mounted) return;
+      if (!mounted) return;
+      setState(() {
+        _downloading = false;
+        _downloadingUrl = null;
+        _downloadProgress = null;
+        _statusMessage = 'Başarıyla indirildi: $fileName';
+        _statusIsError = false;
+      });
+
       showMicroToast(
-        rootNavigator.context,
+        context,
         message: 'Başarıyla indirildi: $fileName',
         isSuccess: true,
         action: SnackBarAction(
@@ -2624,7 +2589,7 @@ class _PlatformSearchDownloadModalState
           textColor: Colors.white,
           onPressed: () {
             Navigator.push(
-              rootNavigator.context,
+              context,
               MaterialPageRoute<void>(
                 builder: (_) => const DownloadsScreen(
                   initialFilter: 'audio',
@@ -2635,28 +2600,23 @@ class _PlatformSearchDownloadModalState
         ),
       );
     } catch (error) {
-      if (!rootNavigator.mounted) return;
-      if (mounted) {
-        final errorMsg = DownloadExceptionHandler.getFriendlyMessage(
-          error,
-          rootNavigator.context,
-        );
-        setState(() {
-          _downloading = false;
-          _downloadingUrl = null;
-          _downloadProgress = null;
-          _statusMessage = errorMsg;
-          _statusIsError = true;
-        });
-      }
-      DownloadExceptionHandler.showErrorSnackBar(rootNavigator.context, error);
+      final errorMsg = DownloadExceptionHandler.getFriendlyMessage(
+        error,
+        context,
+      );
+      if (!mounted) return;
+      setState(() {
+        _downloading = false;
+        _downloadingUrl = null;
+        _downloadProgress = null;
+        _statusMessage = errorMsg;
+        _statusIsError = true;
+      });
+      DownloadExceptionHandler.showErrorSnackBar(context, error);
     }
   }
 
-  Future<void> _startDownloadQuality(
-    VideoQuality quality, {
-    bool applyWatermark = true,
-  }) async {
+  Future<void> _startDownloadQuality(VideoQuality quality) async {
     final rawText = _controller.text.trim();
     if (rawText.isEmpty) return;
 
@@ -2683,28 +2643,8 @@ class _PlatformSearchDownloadModalState
 
     await AdmobService.instance.showRewardedAdOrBypass(
       onRewardEarned: () async {
-        await _executeDownloadQuality(
-          quality,
-          text,
-          parsed,
-          isUrl,
-          applyWatermark: applyWatermark,
-        );
+        await _executeDownloadQuality(quality, text, parsed, isUrl);
       },
-    );
-  }
-
-  Future<void> _startWatermarkFreeDownload() async {
-    final isPremium = await SubscriptionScreen.readPremiumStatus();
-    if (!mounted) return;
-    if (!isPremium) {
-      await handlePremiumClick(context);
-      return;
-    }
-
-    await _startDownloadQuality(
-      _qualitiesFor(_preview!).first,
-      applyWatermark: false,
     );
   }
 
@@ -2712,15 +2652,13 @@ class _PlatformSearchDownloadModalState
     VideoQuality quality,
     String text,
     Uri? parsed,
-    bool isUrl, {
-    required bool applyWatermark,
-  }) async {
+    bool isUrl,
+  ) async {
     final cleanText = evrenselTemizUrl(text);
     final kind = widget.platform.isAudio
         ? DownloadKind.audio
         : DownloadKind.video;
 
-    final rootNavigator = Navigator.of(context, rootNavigator: true);
     // Diyalogları Otomatik Kapat (Auto-Dismiss UI)
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
@@ -2730,7 +2668,7 @@ class _PlatformSearchDownloadModalState
 
     // Profesyonel Mikro Bildirim (Micro Toast): 2 saniyelik minimal bildirim
     showMicroToast(
-      rootNavigator.context,
+      context,
       message: '${quality.label} hazırlanıyor…',
       isLoading: true,
     );
@@ -2754,8 +2692,6 @@ class _PlatformSearchDownloadModalState
         type: widget.platform.isAudio ? 'mp3' : 'video',
         preferredTitle: modalDisplayTitle,
         height: height,
-        applyWatermark: applyWatermark,
-        allowInstagramBrowserFallback: kind == DownloadKind.video,
         onProgress: (received, total, progress, speed, status) {
           if (!mounted) return;
           final speedText = speed.isNotEmpty ? ' ($speed)' : '';
@@ -2769,18 +2705,17 @@ class _PlatformSearchDownloadModalState
       );
       widget.onDownloaded?.call(kind);
       final fileName = file.path.split(Platform.pathSeparator).last;
-      if (mounted) {
-        setState(() {
-          _downloading = false;
-          _downloadingHeight = null;
-          _downloadProgress = null;
-          _statusMessage = 'Başarıyla indirildi: $fileName';
-          _statusIsError = false;
-        });
-      }
-      if (!rootNavigator.mounted) return;
+      if (!mounted) return;
+      setState(() {
+        _downloading = false;
+        _downloadingHeight = null;
+        _downloadProgress = null;
+        _statusMessage = 'Başarıyla indirildi: $fileName';
+        _statusIsError = false;
+      });
+
       showMicroToast(
-        rootNavigator.context,
+        context,
         message: 'Başarıyla indirildi: $fileName',
         isSuccess: true,
         action: SnackBarAction(
@@ -2788,7 +2723,7 @@ class _PlatformSearchDownloadModalState
           textColor: Colors.white,
           onPressed: () {
             Navigator.push(
-              rootNavigator.context,
+              context,
               MaterialPageRoute<void>(
                 builder: (_) => DownloadsScreen(
                   initialFilter: widget.platform.isAudio ? 'audio' : 'video',
@@ -2799,39 +2734,19 @@ class _PlatformSearchDownloadModalState
         ),
       );
     } catch (error) {
-      if (rootNavigator.mounted &&
-          (kind == DownloadKind.video ||
-              DownloadExceptionHandler.isAccessRestricted(error)) &&
-          openInstagramBrowserFallback(
-            rootNavigator.context,
-            error,
-            cleanText,
-          )) {
-        if (mounted) {
-          setState(() {
-            _downloading = false;
-            _downloadingHeight = null;
-            _downloadProgress = null;
-            _statusMessage = null;
-          });
-        }
-        return;
-      }
-      if (!rootNavigator.mounted) return;
-      if (mounted) {
-        final errorMsg = DownloadExceptionHandler.getFriendlyMessage(
-          error,
-          rootNavigator.context,
-        );
-        setState(() {
-          _downloading = false;
-          _downloadingHeight = null;
-          _downloadProgress = null;
-          _statusMessage = errorMsg;
-          _statusIsError = true;
-        });
-      }
-      DownloadExceptionHandler.showErrorSnackBar(rootNavigator.context, error);
+      final errorMsg = DownloadExceptionHandler.getFriendlyMessage(
+        error,
+        context,
+      );
+      if (!mounted) return;
+      setState(() {
+        _downloading = false;
+        _downloadingHeight = null;
+        _downloadProgress = null;
+        _statusMessage = errorMsg;
+        _statusIsError = true;
+      });
+      DownloadExceptionHandler.showErrorSnackBar(context, error);
     }
   }
 
@@ -3586,27 +3501,6 @@ class _PlatformSearchDownloadModalState
                   ),
                 );
               }),
-              if (!widget.platform.isAudio) ...[
-                const SizedBox(height: 4),
-                OutlinedButton.icon(
-                  key: const ValueKey('watermark_free_download'),
-                  onPressed: _downloading ? null : _startWatermarkFreeDownload,
-                  icon: const Icon(Icons.workspace_premium_rounded),
-                  label: Text(
-                    AppLocalizations.of(context).text(
-                      'download_without_watermark',
-                    ),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFFB8860B),
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    side: const BorderSide(color: Color(0xFFE6C875)),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                ),
-              ],
             ],
           ],
         ),

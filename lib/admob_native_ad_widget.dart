@@ -57,7 +57,9 @@ class _AdmobNativeAdWidgetState extends State<AdmobNativeAdWidget> {
 
   Future<void> _checkPremiumAndLoad() async {
     final generation = ++_loadGeneration;
-    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return;
+    if (!AdmobService.enableAds ||
+        kIsWeb ||
+        (!Platform.isAndroid && !Platform.isIOS)) return;
     if (AdmobService.instance.isRunningInTest) return;
 
     final isPrem = await AdmobService.instance.checkIsPremium();
@@ -168,7 +170,8 @@ class _AdmobNativeAdWidgetState extends State<AdmobNativeAdWidget> {
 
   @override
   Widget build(BuildContext context) {
-    if (_isPremium ||
+    if (!AdmobService.enableAds ||
+        _isPremium ||
         !_isLoaded ||
         _nativeAd == null ||
         kIsWeb ||

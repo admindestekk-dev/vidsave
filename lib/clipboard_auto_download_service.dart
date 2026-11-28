@@ -56,7 +56,7 @@ class ClipboardAutoDownloadService {
     }
     // Herhangi bir siteden kopyalanan geçerli video veya ses web bağlantılarını yakala
     final genericMatch =
-        RegExp(r'https?://[^\s<>"{}|\\^\[\]`]+').firstMatch(trimmed);
+        RegExp(r'https?://[^\s<>"{}|\\^~\[\]`]+').firstMatch(trimmed);
     if (genericMatch != null) {
       final candidate = genericMatch.group(0)!;
       final uri = Uri.tryParse(candidate);

@@ -24,6 +24,8 @@ class AdmobService {
   }
   static final AdmobService instance = AdmobService._();
 
+  static const bool enableAds = false;
+
   /// Google Resmi Android Test Reklam Birimi Kimlikleri (Ad Unit IDs)
   static const String androidBannerAdUnitId =
       'ca-app-pub-3940256099942544/6300978111';
@@ -223,7 +225,10 @@ class AdmobService {
 
   /// AdMob SDK başlatma metodu (main.dart veya ilk ihtiyaçta çağrılır)
   Future<void> initialize() async {
-    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS) || isRunningInTest) {
+    if (!enableAds ||
+        kIsWeb ||
+        (!Platform.isAndroid && !Platform.isIOS) ||
+        isRunningInTest) {
       return;
     }
     if (await hasActiveSubscription()) return;
@@ -268,7 +273,8 @@ class AdmobService {
   }
 
   Future<void> loadInterstitialAd() async {
-    if (!_isInitialized ||
+    if (!enableAds ||
+        !_isInitialized ||
         !_canRequestAds ||
         _isLoadingInterstitial ||
         _interstitialAd != null) {
@@ -308,7 +314,8 @@ class AdmobService {
   }
 
   Future<bool> showInterstitialAd({int successfulOperations = 0}) async {
-    if (isRunningInTest ||
+    if (!enableAds ||
+        isRunningInTest ||
         kIsWeb ||
         !_isForeground ||
         !_sessionClock.isRunning ||
@@ -395,7 +402,8 @@ class AdmobService {
 
   /// App Open (Uygulama Açılış) reklamını önceden yükler
   Future<void> loadAppOpenAd() async {
-    if (!_isInitialized ||
+    if (!enableAds ||
+        !_isInitialized ||
         !_canRequestAds ||
         _isLoadingAppOpen ||
         _appOpenAd != null) {
@@ -437,7 +445,11 @@ class AdmobService {
 
   /// Uygulama arka plandan ön plana geldiğinde App Open reklamını gösterir.
   Future<bool> showAppOpenAdIfAvailable() async {
-    if (isRunningInTest || kIsWeb || !_isForeground || await checkIsPremium()) return false;
+    if (!enableAds ||
+        isRunningInTest ||
+        kIsWeb ||
+        !_isForeground ||
+        await checkIsPremium()) return false;
     // Tıklama kalkanı / sahtekarlık engeli kontrolü
     if (await AdShieldService.instance.isAdBlocked()) {
       debugPrint('AdmobService: Cihaz reklam engeli altında, App Open atlandı.');
@@ -521,7 +533,7 @@ class AdmobService {
   /// onay formunu (Consent Form) ekrana getirir. Onay alındıktan sonra
   /// reklam motorunun başlatılmasını ve ödüllü reklamın güvenle yüklenmesini sağlar.
   Future<void> gatherConsentIfRequired() async {
-    if (_consentGathered) return;
+    if (!enableAds || _consentGathered) return;
     final pendingUpdate = _consentUpdate;
     if (pendingUpdate != null) {
       await pendingUpdate;
@@ -624,6 +636,7 @@ class AdmobService {
   final ValueNotifier<bool> privacyOptionsRequired = ValueNotifier<bool>(false);
 
   Future<void> showPrivacyOptionsForm() async {
+    if (!enableAds) return;
     await initialize();
     if (!privacyOptionsRequired.value) return;
 
@@ -651,7 +664,10 @@ class AdmobService {
   }
 
   Future<bool> isPrivacyOptionsRequired() async {
-    if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS) || isRunningInTest) {
+    if (!enableAds ||
+        kIsWeb ||
+        (!Platform.isAndroid && !Platform.isIOS) ||
+        isRunningInTest) {
       return false;
     }
     await initialize();
@@ -662,7 +678,7 @@ class AdmobService {
 
   /// Ödüllü reklamı önceden belleğe yükler (Pre-load)
   Future<void> loadRewardedAd({VoidCallback? onLoaded, VoidCallback? onFailed}) async {
-    if (!_isInitialized || !_canRequestAds) {
+    if (!enableAds || !_isInitialized || !_canRequestAds) {
       onFailed?.call();
       return;
     }
@@ -781,6 +797,10 @@ class AdmobService {
     required FutureOr<void> Function() onRewardEarned,
     VoidCallback? onAdDismissedWithoutReward,
   }) async {
+    if (!enableAds) {
+      await onRewardEarned();
+      return;
+    }
     // Test veya widget ortamı kontrolü
     if (isRunningInTest || kIsWeb) {
       debugPrint('AdmobService: Test ortamı tespit edildi. Reklam atlandı.');
@@ -924,6 +944,7 @@ class AdmobService {
     VoidCallback? onAdDismissedWithoutReward,
     VoidCallback? onAdFailedToLoad,
   }) async {
+    if (!enableAds) return false;
     if (isRunningInTest || kIsWeb) {
       debugPrint(
         'AdmobService: Test ortamında ödüllü reklam simüle edildi, Pro hak verildi.',

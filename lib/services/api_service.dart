@@ -94,21 +94,9 @@ class AnalyzeResult {
 class ApiException implements Exception {
   final String message;
   final int? statusCode;
-  final String? code;
   final dynamic details;
 
-  const ApiException(this.message, {this.statusCode, this.code, this.details});
-
-  bool get isAccessRestricted =>
-      statusCode == 401 ||
-      statusCode == 403 ||
-      const {
-        'instagram_login_required',
-        'error.api.link.private',
-        'error.api.link.age',
-        'error.api.link.region',
-        'error.api.youtube.login',
-      }.contains(code?.toLowerCase());
+  const ApiException(this.message, {this.statusCode, this.details});
 
   @override
   String toString() => message;
@@ -138,7 +126,6 @@ class ApiService {
 
   ApiService({String? baseUrl, Dio? dioClient, BackendSettingsStore? settingsStore})
     : _baseUrl = cleanBaseUrl(baseUrl),
-      _useConfiguredBaseUrl = baseUrl == null || baseUrl.trim().isEmpty,
       _settingsStore = settingsStore ?? SecureBackendSettingsStore(),
       _dio =
           dioClient ??
@@ -170,7 +157,6 @@ class ApiService {
   }
 
   String _baseUrl;
-  bool _useConfiguredBaseUrl;
   final BackendSettingsStore _settingsStore;
   final Dio _dio;
 
@@ -180,13 +166,6 @@ class ApiService {
   /// Sunucu URL'sini çalışma zamanında dinamik olarak günceller
   void setBaseUrl(String newBaseUrl) {
     _baseUrl = cleanBaseUrl(newBaseUrl);
-    _useConfiguredBaseUrl = false;
-  }
-
-  Future<String> resolveBaseUrl() async {
-    if (!_useConfiguredBaseUrl) return _baseUrl;
-    final settings = await _settingsStore.load();
-    return settings.isConfigured ? settings.baseUri.origin : _baseUrl;
   }
 
   Future<Map<String, String>> _backendHeaders(Uri target) async {
@@ -216,8 +195,7 @@ class ApiService {
       throw const ApiException('Lütfen geçerli bir bağlantı adresi girin.');
     }
 
-    final baseUrl = await resolveBaseUrl();
-    final targetEndpoint = '$baseUrl/api/analyze';
+    final targetEndpoint = '$_baseUrl/api/analyze';
     final apiHeaders = await _backendHeaders(Uri.parse(targetEndpoint));
 
     try {
@@ -254,12 +232,7 @@ class ApiService {
         } else if (map['message'] != null) {
           msg = map['message'].toString();
         }
-        final code = errObj is Map ? errObj['code'] : null;
-        throw ApiException(
-          msg,
-          statusCode: response.statusCode,
-          code: code is String ? code : null,
-        );
+        throw ApiException(msg, statusCode: response.statusCode);
       }
 
       return AnalyzeResult.fromJson(map);
@@ -277,7 +250,7 @@ class ApiService {
           break;
         case DioExceptionType.connectionError:
           friendlyMessage =
-              'Sunucuya ulaşılamıyor ($baseUrl). Sunucunun açık ve erişilebilir olduğundan emin olun.';
+              'Sunucuya ulaşılamıyor ($_baseUrl). Sunucunun açık ve erişilebilir olduğundan emin olun.';
           break;
         case DioExceptionType.badResponse:
           final code = dioErr.response?.statusCode;
@@ -466,8 +439,7 @@ class ApiService {
         effectiveUrl = 'https:$effectiveUrl';
       } else {
         final leadingSlash = effectiveUrl.startsWith('/') ? '' : '/';
-        final baseUrl = await resolveBaseUrl();
-        effectiveUrl = '$baseUrl$leadingSlash$effectiveUrl';
+        effectiveUrl = '$_baseUrl$leadingSlash$effectiveUrl';
       }
     }
 
@@ -514,6 +486,46 @@ class ApiService {
         cancelToken: cancelToken,
       );
     } on DioException catch (dioErr) {
+      // 403 Forbidden durumunda alternatif mobil tarayıcı kimliği (Android Chrome / no-cors) ile otomatik tekrar dene
+      if (dioErr.response?.statusCode == 403 && apiHeaders.isEmpty) {
+        debugPrint(
+          'ApiService.downloadFile 403 Forbidden ile karşılaştı. Alternatif mobil tarayıcı kimliği ile tekrar deneniyor...',
+        );
+        try {
+          final mobileHeaders = Map<String, String>.from(aggressiveHeaders);
+          mobileHeaders['User-Agent'] =
+              'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+          mobileHeaders['Sec-Ch-Ua-Mobile'] = '?1';
+          mobileHeaders['Sec-Ch-Ua-Platform'] = '"Android"';
+          mobileHeaders['Sec-Fetch-Mode'] = 'no-cors';
+          mobileHeaders['Accept-Encoding'] = 'identity';
+          mobileHeaders['Connection'] = 'keep-alive';
+
+          await downloadClient.download(
+            effectiveUrl,
+            savePath,
+            options: Options(
+              headers: mobileHeaders,
+              followRedirects: true,
+              maxRedirects: 10,
+              receiveTimeout: const Duration(minutes: 30),
+              sendTimeout: const Duration(seconds: 30),
+              validateStatus: (status) =>
+                  status != null && status >= 200 && status < 400,
+            ),
+            deleteOnError: true,
+            onReceiveProgress: onProgress,
+            cancelToken: cancelToken,
+          );
+
+          return targetFile;
+        } catch (retryErr) {
+          debugPrint(
+            'ApiService.downloadFile 403 tekrar denemesi de başarısız: $retryErr',
+          );
+        }
+      }
+
       // Hata durumunda bozuk yarım dosyayı temizle
       if (targetFile.existsSync()) {
         try {

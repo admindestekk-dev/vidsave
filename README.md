@@ -134,8 +134,13 @@ authentication. Respect each platform's terms of service.
 
 ## AdMob international consent testing
 
+`AdmobService.enableAds` in `lib/admob_service.dart` is `false` for the closed
+test. Set it to `true` and rebuild to enable ads and the Pro reward card.
+While disabled, downloads bypass rewarded ads and the reward card is hidden
+without granting free Pro credits.
+
 The app currently uses Google's official sample AdMob app IDs and test ad-unit
-IDs. These request test ads in every region; they do not serve paid production
+IDs. When enabled, these request test ads; they do not serve paid production
 ads. UMP consent is updated before ad requests, and a privacy-options entry
 point is shown in settings when Google's UMP configuration requires one.
 

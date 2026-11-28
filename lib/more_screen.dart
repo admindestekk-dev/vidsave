@@ -877,10 +877,12 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
                 onTap: () => _confirmDeleteAccount(context),
               ),
               const Divider(),
-              const SizedBox(height: 12),
-              const AdmobBannerWidget(
-                margin: EdgeInsets.symmetric(vertical: 6),
-              ),
+              if (AdmobService.enableAds) ...[
+                const SizedBox(height: 12),
+                const AdmobBannerWidget(
+                  margin: EdgeInsets.symmetric(vertical: 6),
+                ),
+              ],
 
               // =============================================================
               // 2. GİZLİ TEKNİK AYARLAR (yalnızca 5 dokunuştan sonra görünür)

@@ -10,7 +10,6 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    DownloadManager.instance.clearAllTasks();
     await StorageService.clearAll();
   });
 
@@ -61,34 +60,4 @@ void main() {
       expect(find.text('AKTİF İNDİRMELER'), findsNothing);
     },
   );
-
-  testWidgets('failed downloads no longer appear as active', (tester) async {
-    final manager = DownloadManager.instance;
-    final task = manager.startTask(
-      id: 'failed',
-      title: 'Failed download',
-      url: 'https://example.com/video.mp4',
-      type: 'video',
-    );
-    manager.startTask(
-      id: 'active',
-      title: 'Active download',
-      url: 'https://example.com/other.mp4',
-      type: 'video',
-    );
-    for (final id in ['failed', 'active']) {
-      manager.updateProgress(id: id, received: 1, total: 2, speed: '0 KB/s');
-    }
-    await tester.pumpWidget(const MaterialApp(home: DownloadsScreen()));
-    await tester.pumpAndSettle();
-
-    manager.failTask('failed');
-    await tester.pumpAndSettle();
-
-    expect(task.status, DownloadTaskStatus.failed);
-    expect(manager.activeTasks.map((task) => task.id), ['active']);
-    expect(find.text('Failed download'), findsNothing);
-    expect(find.text('Active download'), findsOneWidget);
-    manager.clearAllTasks();
-  });
 }

@@ -134,11 +134,38 @@ void main() {
       expect(appOpenShown, isFalse);
     });
 
+    test('disabled ads bypass downloads without granting Pro rewards', () async {
+      final service = AdmobService.instance;
+      var downloads = 0;
+      var rewards = 0;
+      var loadFailed = false;
+
+      await service.initialize();
+      await service.gatherConsentIfRequired();
+      await service.loadInterstitialAd();
+      await service.loadAppOpenAd();
+      await service.loadRewardedAd(onFailed: () => loadFailed = true);
+      await service.showRewardedAdOrBypass(onRewardEarned: () => downloads++);
+      final rewarded = await service.showProServerRewardAd(
+        onRewardEarned: () => rewards++,
+      );
+
+      expect(service.isInitialized, isFalse);
+      expect(service.canRequestAds, isFalse);
+      expect(await service.isPrivacyOptionsRequired(), isFalse);
+      expect(loadFailed, isTrue);
+      expect(await service.showInterstitialAd(), isFalse);
+      expect(await service.showAppOpenAdIfAvailable(), isFalse);
+      expect(downloads, 1);
+      expect(rewarded, isFalse);
+      expect(rewards, 0);
+    }, skip: AdmobService.enableAds);
+
     testWidgets('AdmobBannerWidget renders SizedBox.shrink in test environment', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
-            body: AdmobBannerWidget(),
+            body: Center(child: AdmobBannerWidget()),
           ),
         ),
       );
@@ -146,13 +173,14 @@ void main() {
 
       expect(find.byType(AdmobBannerWidget), findsOneWidget);
       expect(find.byType(AdWidget), findsNothing);
+      expect(tester.getSize(find.byType(AdmobBannerWidget)), Size.zero);
     });
 
     testWidgets('AdmobNativeAdWidget renders SizedBox.shrink in test environment', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
-            body: AdmobNativeAdWidget(),
+            body: Center(child: AdmobNativeAdWidget()),
           ),
         ),
       );
@@ -160,6 +188,7 @@ void main() {
 
       expect(find.byType(AdmobNativeAdWidget), findsOneWidget);
       expect(find.byType(AdWidget), findsNothing);
+      expect(tester.getSize(find.byType(AdmobNativeAdWidget)), Size.zero);
     });
 
     test('ProServerRewardService adds and consumes credits correctly', () async {
@@ -189,7 +218,7 @@ void main() {
       expect(await ProServerRewardService.instance.consumeCredit(), isFalse);
     });
 
-    testWidgets('ProServerRewardCard renders and watching ad grants 3 Pro credits', (tester) async {
+    testWidgets('Pro reward card follows the ad switch', (tester) async {
       await ProServerRewardService.instance.clearCredits();
 
       await tester.pumpWidget(
@@ -200,6 +229,13 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+
+      if (!AdmobService.enableAds) {
+        expect(find.byKey(const ValueKey('pro_server_reward_card')), findsNothing);
+        expect(find.byKey(const ValueKey('watch_pro_reward_button')), findsNothing);
+        expect(await ProServerRewardService.instance.getCredits(), 0);
+        return;
+      }
 
       expect(find.byKey(const ValueKey('pro_server_reward_card')), findsOneWidget);
       expect(find.text('1 Kısa Video İzle, 3 İndirme Boyunca Pro Sunucuyu Aktif Et!'), findsOneWidget);

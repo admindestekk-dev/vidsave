@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vid_downloader_app/admob_native_ad_widget.dart';
+import 'package:vid_downloader_app/admob_service.dart';
 import 'package:vid_downloader_app/download_item_model.dart';
 import 'package:vid_downloader_app/downloads_screen.dart';
 import 'package:vid_downloader_app/music_player.dart';
@@ -98,7 +99,7 @@ void main() {
   );
 
   testWidgets(
-    'DownloadsScreen embeds AdmobNativeAdWidget in the middle of download history',
+    'DownloadsScreen only inserts native ads when enabled',
     (WidgetTester tester) async {
       final tempDir = Directory.systemTemp.createTempSync(
         'vidsave_native_ad_test',
@@ -130,7 +131,8 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: DownloadsScreen()));
       await tester.pumpAndSettle();
 
-      expect(find.byType(AdmobNativeAdWidget), findsOneWidget);
+      expect(find.byType(AdmobNativeAdWidget),
+          AdmobService.enableAds ? findsOneWidget : findsNothing);
 
       try {
         tempDir.deleteSync(recursive: true);

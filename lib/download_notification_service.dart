@@ -69,12 +69,10 @@ class DownloadNotificationService {
   }) async {
     if (!_isSupportedPlatform) return;
     try {
-      // Keep 100% reserved for the completed notification after finalization.
-      final displayPercent = percent?.clamp(0, 99).toInt();
       final now = DateTime.now();
       final lastUpdate = _lastProgressThrottle[id];
       // Yalnızca %100 değilse ve son 800ms içinde bildirim atıldıysa throttle yap (IPC tıkanmasını önler)
-      if (displayPercent != null && lastUpdate != null) {
+      if (percent != null && percent < 100 && lastUpdate != null) {
         if (now.difference(lastUpdate).inMilliseconds < 800) {
           return;
         }
@@ -83,13 +81,13 @@ class DownloadNotificationService {
 
       await initialize();
 
-      final isIndeterminate = displayPercent == null;
+      final isIndeterminate = percent == null;
       final speedSuffix = (speed != null && speed.isNotEmpty)
           ? ' ($speed)'
           : '';
       final body = isIndeterminate
           ? 'VidSave: Medya İndiriliyor…$speedSuffix'
-          : '%$displayPercent İndiriliyor…$speedSuffix';
+          : '%$percent İndiriliyor…$speedSuffix';
 
       final androidDetails = AndroidNotificationDetails(
         _channelId,
@@ -99,7 +97,7 @@ class DownloadNotificationService {
         priority: Priority.low,
         showProgress: true,
         maxProgress: 100,
-        progress: displayPercent ?? 0,
+        progress: percent ?? 0,
         indeterminate: isIndeterminate,
         ongoing: true,
         autoCancel: false,

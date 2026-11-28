@@ -4,16 +4,6 @@ import android.Manifest
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.app.DownloadManager
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
-import android.graphics.Shader
-import android.graphics.Typeface
-import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -21,17 +11,6 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
-import android.util.Log
-import androidx.media3.common.MediaItem
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.BitmapOverlay
-import androidx.media3.effect.OverlayEffect
-import androidx.media3.effect.StaticOverlaySettings
-import androidx.media3.transformer.Composition
-import androidx.media3.transformer.EditedMediaItem
-import androidx.media3.transformer.Effects
-import androidx.media3.transformer.ExportResult
-import androidx.media3.transformer.Transformer
 import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -39,11 +18,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.util.ArrayDeque
 import java.util.Locale
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,27 +28,14 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val DOWNLOADS_CHANNEL = "vidsave/public_downloads"
-        private const val WATERMARK_CHANNEL = "vidsave/video_watermark"
         private const val OVERLAY_CHANNEL = "vidsave/external_app_download_overlay"
         private const val WRITE_STORAGE_REQUEST = 4207
-        private const val BROWSER_DOWNLOAD_PERMISSION_REQUEST = 4208
     }
 
     private var pendingLegacyExport: Pair<String, String>? = null
     private var pendingLegacyResult: MethodChannel.Result? = null
-    private data class PendingBrowserDownload(
-        val url: String,
-        val fileName: String,
-        val mimeType: String?,
-        val userAgent: String?,
-    )
-    private var pendingBrowserDownload: PendingBrowserDownload? = null
-    private var pendingBrowserDownloadResult: MethodChannel.Result? = null
     private var pendingOverlayDownloadUrl: String? = null
     private var pendingOverlayOpenDownload: Boolean = false
-    private var watermarkInProgress = false
-    private val pendingWatermarkRequests =
-        ArrayDeque<Pair<String, MethodChannel.Result>>()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -82,49 +44,6 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             DOWNLOADS_CHANNEL,
         ).setMethodCallHandler { call, result ->
-            if (call.method == "enqueueBrowserDownload") {
-                val url = call.argument<String>("url")
-                val fileName = call.argument<String>("fileName")
-                if (url.isNullOrBlank() || fileName.isNullOrBlank()) {
-                    result.error("invalid_arguments", "İndirme adresi veya dosya adı eksik.", null)
-                    return@setMethodCallHandler
-                }
-                val parsedUri = Uri.parse(url)
-                if (parsedUri.scheme !in setOf("http", "https") || parsedUri.host.isNullOrBlank()) {
-                    result.error("invalid_url", "Yalnızca HTTP(S) bağlantıları indirilebilir.", null)
-                    return@setMethodCallHandler
-                }
-                if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
-                    checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
-                    PackageManager.PERMISSION_GRANTED
-                ) {
-                    if (pendingLegacyResult != null || pendingBrowserDownloadResult != null) {
-                        result.error("download_in_progress", "Başka bir kayıt işlemi sürüyor.", null)
-                        return@setMethodCallHandler
-                    }
-                    pendingBrowserDownload = PendingBrowserDownload(
-                        url = url,
-                        fileName = fileName,
-                        mimeType = call.argument<String>("mimeType"),
-                        userAgent = call.argument<String>("userAgent"),
-                    )
-                    pendingBrowserDownloadResult = result
-                    requestPermissions(
-                        arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                        BROWSER_DOWNLOAD_PERMISSION_REQUEST,
-                    )
-                    return@setMethodCallHandler
-                }
-                enqueueBrowserDownload(
-                    url = url,
-                    requestedName = fileName,
-                    requestedMimeType = call.argument<String>("mimeType"),
-                    userAgent = call.argument<String>("userAgent"),
-                    result = result,
-                )
-                return@setMethodCallHandler
-            }
-
             if (call.method != "saveToDownloads") {
                 result.notImplemented()
                 return@setMethodCallHandler
@@ -141,7 +60,7 @@ class MainActivity : FlutterActivity() {
                 checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
                 PackageManager.PERMISSION_GRANTED
             ) {
-                if (pendingLegacyResult != null || pendingBrowserDownloadResult != null) {
+                if (pendingLegacyResult != null) {
                     result.error("export_in_progress", "Başka bir kayıt işlemi sürüyor.", null)
                     return@setMethodCallHandler
                 }
@@ -155,22 +74,6 @@ class MainActivity : FlutterActivity() {
             }
 
             exportFile(sourcePath, fileName, result)
-        }
-
-        MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
-            WATERMARK_CHANNEL,
-        ).setMethodCallHandler { call, result ->
-            if (call.method != "watermarkVideo") {
-                result.notImplemented()
-                return@setMethodCallHandler
-            }
-            val sourcePath = call.argument<String>("sourcePath")
-            if (sourcePath.isNullOrBlank()) {
-                result.error("invalid_arguments", "Video dosya yolu eksik.", null)
-                return@setMethodCallHandler
-            }
-            watermarkVideo(sourcePath, result)
         }
 
         MethodChannel(
@@ -430,28 +333,6 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == BROWSER_DOWNLOAD_PERMISSION_REQUEST) {
-            val result = pendingBrowserDownloadResult ?: return
-            val request = pendingBrowserDownload
-            pendingBrowserDownloadResult = null
-            pendingBrowserDownload = null
-            if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) {
-                result.error("permission_denied", "İndirilenler klasörüne kayıt izni verilmedi.", null)
-                return
-            }
-            if (request == null) {
-                result.error("invalid_request", "İndirme isteği bulunamadı.", null)
-                return
-            }
-            enqueueBrowserDownload(
-                url = request.url,
-                requestedName = request.fileName,
-                requestedMimeType = request.mimeType,
-                userAgent = request.userAgent,
-                result = result,
-            )
-            return
-        }
         if (requestCode != WRITE_STORAGE_REQUEST) return
 
         val result = pendingLegacyResult ?: return
@@ -469,298 +350,30 @@ class MainActivity : FlutterActivity() {
         exportFile(request.first, request.second, result)
     }
 
-    private fun enqueueBrowserDownload(
-        url: String,
-        requestedName: String,
-        requestedMimeType: String?,
-        userAgent: String?,
-        result: MethodChannel.Result,
-    ) {
-        try {
-            val uri = Uri.parse(url)
-            require(uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) {
-                "Yalnızca HTTP(S) bağlantıları indirilebilir."
-            }
-            val safeName = requestedName
-                .substringAfterLast('/')
-                .substringAfterLast('\\')
-                .replace(Regex("""[\\/:*?"<>|\r\n\t]+"""), "_")
-                .trim()
-                .ifBlank { "vidsave_media" }
-            val downloadDirectory = Environment.getExternalStoragePublicDirectory(
-                Environment.DIRECTORY_DOWNLOADS,
-            )
-            val uniqueName = uniqueDownloadName(downloadDirectory, safeName)
-            val mimeType = requestedMimeType
-                ?.takeIf { it.contains('/') && !it.contains('\n') && !it.contains('\r') }
-                ?: mimeTypeFor(uniqueName)
-
-            val request = DownloadManager.Request(uri)
-                .setTitle(uniqueName)
-                .setDescription("VidSave medya indirmesi")
-                .setNotificationVisibility(
-                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED,
-                )
-                .setDestinationInExternalPublicDir(
-                    Environment.DIRECTORY_DOWNLOADS,
-                    uniqueName,
-                )
-                .setAllowedOverMetered(true)
-                .setAllowedOverRoaming(false)
-                .setMimeType(mimeType)
-            userAgent
-                ?.takeIf { it.isNotBlank() && !it.contains('\n') && !it.contains('\r') }
-                ?.let { request.addRequestHeader("User-Agent", it) }
-
-            val downloadId = (getSystemService(DOWNLOAD_SERVICE) as DownloadManager)
-                .enqueue(request)
-            result.success(downloadId)
-        } catch (error: Exception) {
-            result.error(
-                "download_enqueue_failed",
-                error.message ?: "İndirme başlatılamadı.",
-                null,
-            )
-        }
-    }
-
-    private fun uniqueDownloadName(directory: File, fileName: String): String {
-        var candidate = fileName
-        var index = 1
-        while (File(directory, candidate).exists()) {
-            candidate = numberedName(fileName, index++)
-        }
-        return candidate
-    }
-
-    @androidx.annotation.OptIn(UnstableApi::class)
-    private fun watermarkVideo(
-        sourcePath: String,
-        result: MethodChannel.Result,
-    ) {
-        if (watermarkInProgress) {
-            pendingWatermarkRequests.addLast(sourcePath to result)
-            return
-        }
-
-        val source = File(sourcePath)
-        if (!source.isFile) {
-            result.error("source_not_found", "Filigran uygulanacak video bulunamadı.", null)
-            return
-        }
-
-        val retriever = MediaMetadataRetriever()
-        val videoWidth: Int
-        val videoHeight: Int
-        try {
-            retriever.setDataSource(source.absolutePath)
-            videoWidth = retriever
-                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
-                ?.toIntOrNull() ?: 0
-            videoHeight = retriever
-                .extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
-                ?.toIntOrNull() ?: 0
-        } catch (error: Exception) {
-            result.error("invalid_video", error.message ?: "Video okunamadı.", null)
-            return
-        } finally {
-            retriever.release()
-        }
-        if (videoWidth <= 0 || videoHeight <= 0) {
-            result.error("invalid_video", "Video boyutları okunamadı.", null)
-            return
-        }
-
-        val badge = createWatermarkBitmap(videoWidth)
-        val margin = min(
-            videoWidth * 0.05f,
-            max(16f, videoWidth * 16f / 360f),
-        )
-        val overlaySettings = StaticOverlaySettings.Builder()
-            .setBackgroundFrameAnchor(
-                1f - 2f * margin / videoWidth,
-                -1f + 2f * margin / videoHeight,
-            )
-            .setOverlayFrameAnchor(1f, -1f)
-            .setAlphaScale(0.75f)
-            .build()
-        val bitmapOverlay = BitmapOverlay.createStaticBitmapOverlay(
-            badge,
-            overlaySettings,
-        )
-        val editedMediaItem = EditedMediaItem.Builder(
-            MediaItem.fromUri(Uri.fromFile(source)),
-        ).setEffects(
-            Effects(emptyList(), listOf(OverlayEffect(listOf(bitmapOverlay)))),
-        ).build()
-
-        val outputBase = "${source.nameWithoutExtension}_watermarked"
-        var output = File(source.parentFile ?: cacheDir, "$outputBase.mp4")
-        var copyIndex = 1
-        while (output.exists()) {
-            output = File(source.parentFile ?: cacheDir, "${outputBase}_$copyIndex.mp4")
-            copyIndex++
-        }
-
-        watermarkInProgress = true
-        val transformer = try {
-            Transformer.Builder(this)
-                .addListener(
-                    object : Transformer.Listener {
-                        override fun onCompleted(
-                            composition: Composition,
-                            exportResult: ExportResult,
-                        ) {
-                            badge.recycle()
-                            if (!output.isFile || output.length() == 0L) {
-                                result.error(
-                                    "watermark_failed",
-                                    "Filigranlı video oluşturulamadı.",
-                                    null,
-                                )
-                            } else {
-                                result.success(output.absolutePath)
-                            }
-                            finishWatermarkVideo()
-                        }
-
-                        override fun onError(
-                            composition: Composition,
-                            exportResult: ExportResult,
-                            exportException: androidx.media3.transformer.ExportException,
-                        ) {
-                            badge.recycle()
-                            output.delete()
-                            Log.e("VidSave", "Media3 filigran işlemi başarısız oldu", exportException)
-                            result.error(
-                                "watermark_failed",
-                                exportException.message ?: "Video filigranlanamadı.",
-                                null,
-                            )
-                            finishWatermarkVideo()
-                        }
-                    },
-                )
-                .build()
-        } catch (error: Exception) {
-            badge.recycle()
-            result.error("watermark_failed", error.message ?: "Media3 başlatılamadı.", null)
-            finishWatermarkVideo()
-            return
-        }
-
-        try {
-            transformer.start(editedMediaItem, output.absolutePath)
-        } catch (error: Exception) {
-            badge.recycle()
-            output.delete()
-            result.error("watermark_failed", error.message ?: "Video filigranlanamadı.", null)
-            finishWatermarkVideo()
-        }
-    }
-
-    private fun finishWatermarkVideo() {
-        watermarkInProgress = false
-        if (pendingWatermarkRequests.isNotEmpty()) {
-            val next = pendingWatermarkRequests.removeFirst()
-            watermarkVideo(next.first, next.second)
-        }
-    }
-
-    private fun createWatermarkBitmap(videoWidth: Int): Bitmap {
-        val bitmapWidth = max(1, (videoWidth * 0.15f).roundToInt())
-        val scale = bitmapWidth / 600f
-        val bitmapHeight = max(1, (150f * scale).roundToInt())
-        val bitmap = Bitmap.createBitmap(
-            bitmapWidth,
-            bitmapHeight,
-            Bitmap.Config.ARGB_8888,
-        )
-        val canvas = Canvas(bitmap)
-        canvas.scale(scale, scale)
-
-        val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xC0181D2B.toInt()
-            style = Paint.Style.FILL
-        }
-        val badgeBounds = RectF(2f, 2f, 598f, 148f)
-        canvas.drawRoundRect(badgeBounds, 42f, 42f, backgroundPaint)
-
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x99FFFFFF.toInt()
-            style = Paint.Style.STROKE
-            strokeWidth = 2f
-        }
-        canvas.drawRoundRect(badgeBounds, 42f, 42f, borderPaint)
-
-        val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
-            style = Paint.Style.STROKE
-            strokeWidth = 11f
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            shader = LinearGradient(
-                38f,
-                30f,
-                138f,
-                125f,
-                intArrayOf(0xFFFF3B50.toInt(), 0xFF9B42FF.toInt()),
-                null,
-                Shader.TileMode.CLAMP,
-            )
-        }
-        val arrow = Path().apply {
-            moveTo(88f, 28f)
-            lineTo(88f, 83f)
-            moveTo(62f, 62f)
-            lineTo(88f, 88f)
-            lineTo(114f, 62f)
-            moveTo(48f, 101f)
-            lineTo(48f, 120f)
-            lineTo(128f, 120f)
-            lineTo(128f, 101f)
-        }
-        canvas.drawPath(arrow, iconPaint)
-
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            color = android.graphics.Color.WHITE
-            textSize = 53f
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        }
-        val label = "VidSave • HD"
-        val baseline = 75f - (textPaint.ascent() + textPaint.descent()) / 2f
-        canvas.drawText(label, 158f, baseline, textPaint)
-        return bitmap
-    }
-
     private fun exportFile(
         sourcePath: String,
         requestedName: String,
         result: MethodChannel.Result,
     ) {
-        Thread({
-            try {
-                val source = File(sourcePath)
-                if (!source.isFile) {
-                    throw IllegalArgumentException("Kaynak medya dosyası bulunamadı.")
-                }
-                val fileName = requestedName
-                    .substringAfterLast('/')
-                    .substringAfterLast('\\')
-                    .ifBlank { source.name }
-                val mimeType = mimeTypeFor(fileName)
-                val savedLocation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    exportWithMediaStore(source, fileName, mimeType)
-                } else {
-                    exportToLegacyDownloads(source, fileName, mimeType)
-                }
-                runOnUiThread { result.success(savedLocation) }
-            } catch (error: Exception) {
-                runOnUiThread {
-                    result.error("export_failed", error.message ?: "Dosya kaydedilemedi.", null)
-                }
+        try {
+            val source = File(sourcePath)
+            if (!source.isFile) {
+                throw IllegalArgumentException("Kaynak medya dosyası bulunamadı.")
             }
-        }, "vidsave-download-export").start()
+            val fileName = requestedName
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .ifBlank { source.name }
+            val mimeType = mimeTypeFor(fileName)
+            val savedLocation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                exportWithMediaStore(source, fileName, mimeType)
+            } else {
+                exportToLegacyDownloads(source, fileName, mimeType)
+            }
+            result.success(savedLocation)
+        } catch (error: Exception) {
+            result.error("export_failed", error.message ?: "Dosya kaydedilemedi.", null)
+        }
     }
 
     private fun isAudioFile(fileName: String): Boolean {

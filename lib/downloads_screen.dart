@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'admob_banner_widget.dart';
 import 'admob_native_ad_widget.dart';
+import 'admob_service.dart';
 import 'app_localizations.dart';
 import 'download_item_model.dart';
 import 'lyrics_bottom_sheet.dart';
@@ -347,7 +348,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                                   i++
                                 ) ...[
                                   _buildDownloadCard(context, storedItems[i]),
-                                  if (i == (storedItems.length <= 1 ? 0 : (storedItems.length ~/ 2) - 1)) ...[
+                                  if (AdmobService.enableAds &&
+                                      i == (storedItems.length <= 1 ? 0 : (storedItems.length ~/ 2) - 1)) ...[
                                     const SizedBox(height: 12),
                                     const AdmobNativeAdWidget(
                                       margin: EdgeInsets.zero,
@@ -365,12 +367,13 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     },
                   ),
           ),
-          const SafeArea(
-            top: false,
-            child: AdmobBannerWidget(
-              margin: EdgeInsets.only(top: 4, bottom: 6),
+          if (AdmobService.enableAds)
+            const SafeArea(
+              top: false,
+              child: AdmobBannerWidget(
+                margin: EdgeInsets.only(top: 4, bottom: 6),
+              ),
             ),
-          ),
         ],
       ),
     );

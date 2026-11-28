@@ -6,7 +6,6 @@ import 'package:http/http.dart' as http;
 
 import 'backend_settings.dart';
 import 'media_downloader.dart';
-import 'services/api_service.dart';
 
 /// Resolves links through VidSave's Flask API and polls its asynchronous jobs.
 class BackendMediaResolver implements MediaResolver {
@@ -326,13 +325,6 @@ class BackendMediaResolver implements MediaResolver {
     }
 
     final payload = _decodePayload(response.body);
-    if (payload['error_code'] == 'INSTAGRAM_LOGIN_REQUIRED') {
-      throw ApiException(
-        _errorMessage(payload) ?? 'Instagram medyasına erişilemedi.',
-        code: 'INSTAGRAM_LOGIN_REQUIRED',
-        statusCode: response.statusCode,
-      );
-    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw MediaResolverException(
         _errorMessage(payload) ??

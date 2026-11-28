@@ -4,9 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as inapp;
-import 'package:http/http.dart' as http;
 
 import '../admob_service.dart';
 import '../downloads_screen.dart';
@@ -15,9 +13,7 @@ import '../clipboard_auto_download_service.dart';
 import '../download_format_sheet.dart';
 import '../media_downloader.dart';
 import '../services/micro_toast.dart';
-import '../services/api_service.dart';
 import '../services/unified_download_engine.dart';
-import '../social_webview_policy.dart';
 import '../universal_scraper.dart';
 import '../youtube_restriction.dart';
 
@@ -77,321 +73,6 @@ bool isDownloadButtonAllowedUrl(String url) {
   return !isYouTubeUrl(url);
 }
 
-bool openInstagramBrowserFallback(
-  BuildContext context,
-  Object error,
-  String url,
-) {
-  final uri = Uri.tryParse(url.trim());
-  if (uri == null ||
-      (!uri.isScheme('http') && !uri.isScheme('https')) ||
-      uri.host.isEmpty ||
-      uri.userInfo.isNotEmpty) {
-    return false;
-  }
-
-  final instagramLoginRequired =
-      error is ApiException &&
-      error.code == 'INSTAGRAM_LOGIN_REQUIRED' &&
-      uri.isScheme('https') &&
-      _isInstagramHost(uri.host) &&
-      _sameInstagramPost(url, url);
-  if (!instagramLoginRequired &&
-      !DownloadExceptionHandler.isAccessRestricted(error)) {
-    return false;
-  }
-
-  unawaited(
-    DownloadExceptionHandler.showAccessRestrictedDialog(
-      context,
-      error: error,
-      onOpenBrowser: () => openInAppMediaBrowser(context, url),
-    ),
-  );
-  return true;
-}
-
-bool openInAppMediaBrowser(BuildContext context, String url) {
-  final uri = Uri.tryParse(url.trim());
-  if (uri == null ||
-      (!uri.isScheme('http') && !uri.isScheme('https')) ||
-      uri.host.isEmpty ||
-      uri.userInfo.isNotEmpty) {
-    return false;
-  }
-
-  unawaited(
-    Navigator.of(context, rootNavigator: true).push<void>(
-      MaterialPageRoute(
-        builder: (_) => InAppMediaBrowserScreen(
-          initialUrl: uri.toString(),
-          showDownloadButton: false,
-          enableMediaDetection: false,
-          watchClipboard: false,
-        ),
-      ),
-    ),
-  );
-  return true;
-}
-
-bool openSocialBrowserDownload(
-  BuildContext context,
-  String url, {
-  required DownloadKind kind,
-  bool applyWatermark = true,
-  bool autoDownload = true,
-}) {
-  final normalized = normalizeSocialWebUrl(url);
-  if (normalized == null) return false;
-  unawaited(
-    Navigator.of(context, rootNavigator: true).push<void>(
-      MaterialPageRoute(
-        builder: (_) => InAppMediaBrowserScreen(
-          initialUrl: normalized,
-          automaticSocialKind: autoDownload ? kind : null,
-          automaticApplyWatermark: applyWatermark,
-          watchClipboard: false,
-        ),
-      ),
-    ),
-  );
-  return true;
-}
-
-bool _isInstagramHost(String host) {
-  final normalized = host.toLowerCase();
-  return normalized == 'instagram.com' ||
-      normalized.endsWith('.instagram.com') ||
-      normalized == 'instagr.am' ||
-      normalized.endsWith('.instagr.am');
-}
-
-bool _sameInstagramPost(String first, String second) {
-  final a = Uri.tryParse(first);
-  final b = Uri.tryParse(second);
-  if (a == null || b == null ||
-      !a.isScheme('https') || !b.isScheme('https') ||
-      !_isInstagramHost(a.host) || !_isInstagramHost(b.host)) {
-    return false;
-  }
-  final path = a.path.replaceAll(RegExp(r'/+$'), '');
-  return RegExp(r'^/(reel|p|tv)/[^/]+$').hasMatch(path) &&
-      path == b.path.replaceAll(RegExp(r'/+$'), '');
-}
-
-bool _isInstagramMediaUrl(String url) {
-  final uri = Uri.tryParse(url);
-  if (uri == null || !uri.isScheme('https') ||
-      uri.userInfo.isNotEmpty || uri.port != 443) {
-    return false;
-  }
-  final host = uri.host.toLowerCase();
-  return host == 'cdninstagram.com' || host.endsWith('.cdninstagram.com') ||
-      host == 'fbcdn.net' || host.endsWith('.fbcdn.net');
-}
-
-class _CapturedSocialMediaResolver implements MediaResolver {
-  _CapturedSocialMediaResolver(this.pageUrl, this.platform, this.controller);
-
-  final String pageUrl;
-  final SocialWebPlatform platform;
-  final inapp.InAppWebViewController? controller;
-
-  @override
-  Future<ResolvedMedia> resolve(
-    Uri source,
-    DownloadKind kind, {
-    int? height,
-    double? startTime,
-    double? endTime,
-    String? audioEffect,
-  }) async {
-    if (!isSocialMediaCdn(source.toString(), platform)) {
-      throw const MediaDownloadException('Güvenilir bir video adresi bulunamadı.');
-    }
-    return ResolvedMedia(
-      url: source,
-      fileName: '${platform.name}_${DateTime.now().millisecondsSinceEpoch}.mp4',
-      mimeType: 'video/mp4',
-      byteStreamProvider: () => _downloadFromWebView(source),
-    );
-  }
-
-  Stream<List<int>> _downloadFromWebView(Uri source) async* {
-    if (platform == SocialWebPlatform.tiktok && controller != null) {
-      yield* downloadCapturedWebViewStream(
-        source,
-        Uri.parse(pageUrl),
-        platform,
-        execute: (body, arguments) async {
-          final result = await controller!.callAsyncJavaScript(
-            functionBody: body,
-            arguments: arguments,
-          );
-          if (result == null || result.error != null) {
-            throw MediaDownloadException(
-              'Tarayıcıdaki video okunamadı: ${result?.error ?? "yanıt alınamadı"}.',
-            );
-          }
-          return result.value;
-        },
-        currentPage: () async => (await controller!.getUrl())?.toString(),
-      );
-      return;
-    }
-    final cookies = await inapp.CookieManager.instance().getCookies(
-      url: inapp.WebUri(source.toString()),
-    );
-    yield* downloadCapturedSocialStream(
-      source,
-      Uri.parse(pageUrl),
-      platform,
-      cookies.map((cookie) => '${cookie.name}=${cookie.value}').join('; '),
-    );
-  }
-
-  @override
-  Future<MediaPreview> preview(Uri source, DownloadKind kind) =>
-      throw UnsupportedError('Yakalanan video için önizleme desteklenmiyor.');
-
-  @override
-  Future<List<SearchResultItem>> search(String query) =>
-      throw UnsupportedError('Yakalanan video için arama desteklenmiyor.');
-}
-
-@visibleForTesting
-Stream<List<int>> downloadCapturedWebViewStream(
-  Uri source,
-  Uri page,
-  SocialWebPlatform platform, {
-  required Future<dynamic> Function(String, Map<String, dynamic>) execute,
-  required Future<String?> Function() currentPage,
-}) async* {
-  final post = socialPostIdentity(page.toString(), platform);
-  if (post == null || !isSocialMediaCdn(source.toString(), platform)) {
-    throw const MediaDownloadException('Güvenilir bir video adresi bulunamadı.');
-  }
-  Future<void> checkPage() async {
-    final current = await currentPage();
-    if (current == null || socialPostIdentity(current, platform) != post) {
-      throw const MediaDownloadException('Video sayfası değişti; indirme durduruldu.');
-    }
-  }
-
-  var started = false;
-  try {
-    await checkPage();
-    final result = await execute('''
-      if (![...document.querySelectorAll('video')].some(v => v.currentSrc === url)) {
-        throw new Error('Aktif video artık bulunamadı');
-      }
-      const response = await fetch(url, {credentials: 'include', redirect: 'error'});
-      const type = (response.headers.get('content-type') || '').toLowerCase();
-      if (response.status !== 200 || !type.startsWith('video/mp4') || !response.body) {
-        throw new Error('MP4 akışına erişilemedi (HTTP ' + response.status + ')');
-      }
-      const length = response.headers.get('content-length');
-      window.__vidsaveStream = {
-        reader: response.body.getReader(), pending: null, offset: 0,
-        length: length && /^\\d+\$/.test(length) ? Number(length) : null,
-        received: 0
-      };
-      return true;
-    ''', {'url': source.toString()});
-    if (result != true) {
-      throw const MediaDownloadException('Tarayıcıdaki video akışı başlatılamadı.');
-    }
-    started = true;
-    while (true) {
-      await checkPage();
-      final result = await execute('''
-        const state = window.__vidsaveStream;
-        if (!state) throw new Error('Video akışı bulunamadı');
-        if (!state.pending || state.offset >= state.pending.length) {
-          const next = await state.reader.read();
-          if (next.done) {
-            if (state.length !== null && state.received !== state.length) {
-              throw new Error('Video akışı eksik');
-            }
-            return {done: true};
-          }
-          state.pending = next.value;
-          state.offset = 0;
-        }
-        const part = state.pending.subarray(state.offset, state.offset + 65536);
-        state.offset += part.length;
-        state.received += part.length;
-        let binary = '';
-        for (let i = 0; i < part.length; i++) binary += String.fromCharCode(part[i]);
-        return {done: false, data: btoa(binary)};
-      ''', const {});
-      if (result is! Map || result['done'] is! bool) {
-        throw const MediaDownloadException('Tarayıcıdan geçersiz video verisi alındı.');
-      }
-      if (result['done'] == true) break;
-      final data = result['data'];
-      if (data is! String || data.isEmpty) {
-        throw const MediaDownloadException('Tarayıcıdan boş video verisi alındı.');
-      }
-      yield base64Decode(data);
-    }
-  } finally {
-    if (started) {
-      try {
-        await execute('''
-          const state = window.__vidsaveStream;
-          delete window.__vidsaveStream;
-          if (state) await state.reader.cancel();
-          return true;
-        ''', const {});
-      } catch (error) {
-        debugPrint('Tarayıcı video akışı kapatılamadı: $error');
-      }
-    }
-  }
-}
-
-@visibleForTesting
-Stream<List<int>> downloadCapturedSocialStream(
-  Uri source,
-  Uri page,
-  SocialWebPlatform platform,
-  String cookieHeader, {
-  http.Client Function()? clientFactory,
-}) async* {
-    if (!isSocialMediaCdn(source.toString(), platform) ||
-        socialWebPlatform(page.toString()) != platform) {
-      throw const MediaDownloadException('Güvenilir bir video adresi bulunamadı.');
-    }
-    final client = clientFactory?.call() ?? http.Client();
-    try {
-      final request = http.Request('GET', source)
-        ..followRedirects = false
-        ..headers['User-Agent'] = kUniversalMobileUserAgent
-        ..headers['Referer'] = '${page.origin}/'
-        ..headers['Accept-Encoding'] = 'identity';
-      if (cookieHeader.isNotEmpty) {
-        request.headers['Cookie'] = cookieHeader;
-      }
-      final response = await client.send(request);
-      if (response.statusCode != 200) {
-        throw MediaDownloadException(
-          'Video akışına erişilemedi (HTTP ${response.statusCode}).',
-        );
-      }
-      final contentType = (response.headers['content-type'] ?? '').toLowerCase();
-      if (contentType.isNotEmpty &&
-          !contentType.startsWith('video/mp4') &&
-          !contentType.startsWith('application/octet-stream')) {
-        throw const MediaDownloadException('Desteklenen MP4 video akışı bulunamadı.');
-      }
-      yield* response.stream;
-    } finally {
-      client.close();
-    }
-}
-
 /// Harici şemaları (fb://, whatsapp://, intent:// vb.) havada yakalayan ve
 /// net::ERR_UNKNOWN_URL_SCHEME beyaz ekran hatasını önleyen güvenlik filtresi.
 NavigationActionPolicy shouldOverrideUrlLoading(String url) {
@@ -420,25 +101,15 @@ class InAppMediaBrowserScreen extends StatefulWidget {
     this.initialUrl = 'https://www.google.com',
     this.onCloseTab,
     this.showDownloadButton = true,
-    this.enableMediaDetection = true,
     this.watchClipboard = true,
-    this.automaticInstagramDownload = false,
-    this.automaticSocialKind,
-    this.automaticApplyWatermark = true,
     @visibleForTesting this.webViewBuilder,
-    @visibleForTesting this.onAutomaticMediaDownload,
   });
 
   final String initialUrl;
   final VoidCallback? onCloseTab;
   final bool showDownloadButton;
-  final bool enableMediaDetection;
   final bool watchClipboard;
-  final bool automaticInstagramDownload;
-  final DownloadKind? automaticSocialKind;
-  final bool automaticApplyWatermark;
   final WidgetBuilder? webViewBuilder;
-  final Future<void> Function(String url)? onAutomaticMediaDownload;
 
   @override
   State<InAppMediaBrowserScreen> createState() =>
@@ -446,10 +117,6 @@ class InAppMediaBrowserScreen extends StatefulWidget {
 }
 
 class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
-  static const MethodChannel _downloadsChannel = MethodChannel(
-    'vidsave/public_downloads',
-  );
-
   inapp.InAppWebViewController? _controller;
   final TextEditingController _urlBarController = TextEditingController();
 
@@ -458,16 +125,8 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
   bool _isVideoActive = false;
   String _pageTitle = '';
   bool _isInlineDownloading = false;
-  double? _inlineDownloadProgress;
+  double _inlineDownloadProgress = 0.0;
   String _inlineDownloadSpeed = '';
-  bool _automaticDownloadStarted = false;
-  bool _automaticUnsupportedStream = false;
-  bool _automaticDownloadFailed = false;
-  late String _currentPageUrl;
-  String? _requestedSocialPost;
-  SocialWebPlatform? get _socialPlatform => socialWebPlatform(widget.initialUrl);
-  DownloadKind? get _automaticKind => widget.automaticSocialKind ??
-      (widget.automaticInstagramDownload ? DownloadKind.video : null);
   static const Color _neonOrange = Color(0xFFFF5436);
 
   @visibleForTesting
@@ -531,57 +190,16 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
 
         final target = validMedia ?? validPage;
         if (target != null) {
-          final platform = _socialPlatform;
-          final currentPost = platform == null
-              ? null
-              : socialPostIdentity(_currentPageUrl, platform);
-          final detectedPost = platform == null || validPage == null
-              ? null
-              : socialPostIdentity(validPage, platform);
-          final matchesRequested = currentPost != null &&
-              currentPost == _requestedSocialPost &&
-              currentPost == detectedPost;
-          final shouldDownload = _automaticKind != null &&
-              !_automaticDownloadStarted &&
-              data['type'] == 'video_active' &&
-              data['mediaType'] == 'video' &&
-              validMedia != null &&
-              platform != null &&
-              isSocialMediaCdn(validMedia, platform) &&
-              matchesRequested;
-          final unsupportedStream = _automaticKind != null &&
-              data['type'] == 'video_active' &&
-              data['mediaType'] == 'video' &&
-              (validMedia == null ||
-                  platform == null ||
-                  !isSocialMediaCdn(validMedia, platform)) &&
-              matchesRequested;
           setState(() {
             _detectedVideoUrl = target;
             _isVideoActive = true;
             if (title != null && title.trim().isNotEmpty) {
               _pageTitle = title.trim();
             }
-            if (_automaticKind == null && validPage != null && validPage.isNotEmpty) {
+            if (validPage != null && validPage.isNotEmpty) {
               _urlBarController.text = validPage;
             }
-            if (shouldDownload) _automaticDownloadStarted = true;
-            _automaticUnsupportedStream = unsupportedStream;
           });
-          if (shouldDownload) {
-            final capturedUrl = validMedia;
-            final testDownload = widget.onAutomaticMediaDownload;
-            if (testDownload != null) {
-              unawaited(testDownload(capturedUrl));
-            } else {
-              unawaited(_startInlineDownload(
-                url: capturedUrl,
-                kind: _automaticKind!,
-                capturedSocialPlatform: platform,
-                socialPageUrl: _currentPageUrl,
-              ));
-            }
-          }
           return;
         }
       }
@@ -638,6 +256,12 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
         if (!raw || typeof raw !== 'string') return null;
         var s = raw.trim();
         if ((s.startsWith('http://') || s.startsWith('https://')) && !s.startsWith('blob:')) {
+          if (s.indexOf('bytestart=') !== -1 || s.indexOf('byteend=') !== -1) {
+            s = s.replace(/[?&]bytestart=[0-9]+/g, '').replace(/[?&]byteend=[0-9]+/g, '');
+            if (s.indexOf('?') === -1 && s.indexOf('&') !== -1) {
+              s = s.replace('&', '?');
+            }
+          }
           return s;
         }
         return null;
@@ -715,7 +339,6 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
             mediaUrl: mediaUrl || '',
             pageUrl: pageUrl,
             title: title,
-            mediaType: videoEl.tagName.toLowerCase(),
             isPlaying: !!isPlaying
           });
         };
@@ -906,11 +529,6 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
   void initState() {
     super.initState();
     _urlBarController.text = widget.initialUrl;
-    _currentPageUrl = widget.initialUrl;
-    final platform = _socialPlatform;
-    _requestedSocialPost = platform == null
-        ? null
-        : socialPostIdentity(widget.initialUrl, platform);
     _startClipboardWatcher();
   }
 
@@ -970,43 +588,11 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
     _controller?.loadUrl(urlRequest: inapp.URLRequest(url: inapp.WebUri(raw)));
   }
 
-  void _openInstagramLogin() {
-    final initial = Uri.parse(widget.initialUrl);
-    final login = Uri.https('www.instagram.com', '/accounts/login/', {
-      'next': initial.hasQuery ? '${initial.path}?${initial.query}' : initial.path,
-    });
-    _controller?.loadUrl(
-      urlRequest: inapp.URLRequest(url: inapp.WebUri(login.toString())),
-    );
-  }
-
   Future<void> _triggerDownload() async {
     final targetUrl = _detectedVideoUrl ?? _urlBarController.text.trim();
     if (targetUrl.isEmpty) return;
     if (checkAndShowYouTubeRestriction(context, _urlBarController.text) ||
         checkAndShowYouTubeRestriction(context, targetUrl)) {
-      return;
-    }
-
-    final platform = _socialPlatform;
-    if (_automaticKind != null &&
-        platform != null &&
-        _detectedVideoUrl == targetUrl &&
-        isSocialMediaCdn(targetUrl, platform) &&
-        socialPostIdentity(_currentPageUrl, platform) == _requestedSocialPost) {
-      await _startInlineDownload(
-        url: targetUrl,
-        kind: _automaticKind!,
-        capturedSocialPlatform: platform,
-        socialPageUrl: _currentPageUrl,
-      );
-      return;
-    }
-    if (_automaticKind != null) {
-      DownloadExceptionHandler.showErrorSnackBar(
-        context,
-        const MediaDownloadException('Bu video için doğrudan MP4 akışı bulunamadı.'),
-      );
       return;
     }
 
@@ -1017,18 +603,7 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
         url: targetUrl,
         initialTitle: _pageTitle.isNotEmpty ? _pageTitle : null,
         onFormatSelected: (kind, selectedUrl) {
-          final pageUrl = _urlBarController.text.trim();
-          final capturedInstagram = kind == DownloadKind.video &&
-              selectedUrl == _detectedVideoUrl &&
-              _isInstagramMediaUrl(selectedUrl) &&
-              _sameInstagramPost(pageUrl, pageUrl);
-          _startInlineDownload(
-            url: selectedUrl,
-            kind: kind,
-            capturedSocialPlatform:
-                capturedInstagram ? SocialWebPlatform.instagram : null,
-            socialPageUrl: capturedInstagram ? pageUrl : null,
-          );
+          _startInlineDownload(url: selectedUrl, kind: kind);
         },
       );
     } finally {
@@ -1040,8 +615,6 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
   Future<void> _startInlineDownload({
     required String url,
     required DownloadKind kind,
-    SocialWebPlatform? capturedSocialPlatform,
-    String? socialPageUrl,
   }) async {
     if (!mounted) return;
 
@@ -1052,8 +625,7 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
       _detectedVideoUrl = null;
       _isVideoActive = false;
       _isInlineDownloading = true;
-      _automaticDownloadFailed = false;
-      _inlineDownloadProgress = null;
+      _inlineDownloadProgress = 0.0;
       _inlineDownloadSpeed = 'Başlatılıyor…';
     });
 
@@ -1073,16 +645,9 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
       final file = await UnifiedDownloadEngine.instance.download(
         rawUrl: url,
         type: isAudio ? 'mp3' : (isPhoto ? 'photo' : 'video'),
-        applyWatermark: capturedSocialPlatform != null
-            ? widget.automaticApplyWatermark
-            : true,
-        fallbackResolver: capturedSocialPlatform != null
-            ? _CapturedSocialMediaResolver(
-                socialPageUrl!, capturedSocialPlatform, _controller)
-            : null,
         onProgress: (received, total, progress, speed, status) {
           if (!mounted) return;
-          final pct = progress == null ? null : (progress * 100).clamp(0.0, 100.0);
+          final pct = ((progress ?? 0) * 100).clamp(0.0, 100.0);
           setState(() {
             _inlineDownloadProgress = pct;
             _inlineDownloadSpeed = speed;
@@ -1095,7 +660,7 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
         _detectedVideoUrl = null;
         _isVideoActive = false;
         _isInlineDownloading = false;
-        _inlineDownloadProgress = null;
+        _inlineDownloadProgress = 0.0;
         _inlineDownloadSpeed = '';
       });
 
@@ -1123,7 +688,7 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
       // Birincil link doğrudan CDN veya geçici token URL'si olup başarısız olduysa,
       // adres çubuğundaki asıl sayfa/post URL'si üzerinden otomatik tekrar dene (Akıllı Emniyet Supabı)
       final pageUrl = _urlBarController.text.trim();
-      final alternateUrl = (capturedSocialPlatform == null && url != pageUrl &&
+      final alternateUrl = (url != pageUrl &&
               pageUrl.isNotEmpty &&
               pageUrl.startsWith('http') &&
               !isYouTubeUrl(pageUrl))
@@ -1137,7 +702,7 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
             type: isAudio ? 'mp3' : 'video',
             onProgress: (received, total, progress, speed, status) {
               if (!mounted) return;
-              final pct = progress == null ? null : (progress * 100).clamp(0.0, 100.0);
+              final pct = ((progress ?? 0) * 100).clamp(0.0, 100.0);
               setState(() {
                 _inlineDownloadProgress = pct;
                 _inlineDownloadSpeed = speed;
@@ -1147,12 +712,10 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
 
           if (!mounted) return;
           setState(() {
-            _detectedVideoUrl = capturedSocialPlatform != null ? url : null;
-            _isVideoActive = capturedSocialPlatform != null;
-            _automaticDownloadFailed = capturedSocialPlatform != null &&
-                _automaticKind != null;
+            _detectedVideoUrl = null;
+            _isVideoActive = false;
             _isInlineDownloading = false;
-            _inlineDownloadProgress = null;
+            _inlineDownloadProgress = 0.0;
             _inlineDownloadSpeed = '';
           });
 
@@ -1185,7 +748,7 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
         _detectedVideoUrl = null;
         _isVideoActive = false;
         _isInlineDownloading = false;
-        _inlineDownloadProgress = null;
+        _inlineDownloadProgress = 0.0;
         _inlineDownloadSpeed = '';
       });
       DownloadExceptionHandler.showErrorSnackBar(context, error);
@@ -1251,24 +814,21 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
       ),
       onWebViewCreated: (controller) {
         _controller = controller;
-        if (widget.enableMediaDetection) {
-          for (final handlerName in [
-            'VidSaveDetector',
-            'VidSaveVideoYakalandi',
-          ]) {
-            controller.addJavaScriptHandler(
-              handlerName: handlerName,
-              callback: (args) {
-                if (args.isNotEmpty && args.first is String) {
-                  _handleIncomingDetectorMessage(args.first as String);
-                }
-                return null;
-              },
-            );
-          }
+        for (final handlerName in [
+          'VidSaveDetector',
+          'VidSaveVideoYakalandi',
+        ]) {
+          controller.addJavaScriptHandler(
+            handlerName: handlerName,
+            callback: (args) {
+              if (args.isNotEmpty && args.first is String) {
+                _handleIncomingDetectorMessage(args.first as String);
+              }
+              return null;
+            },
+          );
         }
       },
-      onDownloadStartRequest: _handleDownloadStartRequest,
       shouldOverrideUrlLoading: (controller, navigationAction) async {
         final url = navigationAction.request.url?.toString() ?? '';
         if (shouldOverrideUrlLoading(url) == NavigationActionPolicy.CANCEL) {
@@ -1283,7 +843,6 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
       onLoadStart: (controller, url) {
         if (!mounted) return;
         final pageUrl = url?.toString() ?? '';
-        _currentPageUrl = pageUrl;
         setState(() {
           _isLoading = true;
           _urlBarController.text = pageUrl;
@@ -1292,12 +851,6 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
         });
       },
       onLoadStop: (controller, url) async {
-        final pageUrl = url?.toString() ?? '';
-        _currentPageUrl = pageUrl;
-        final platform = _socialPlatform;
-        if (platform != null) {
-          _requestedSocialPost ??= socialPostIdentity(pageUrl, platform);
-        }
         if (mounted) {
           setState(() => _isLoading = false);
         }
@@ -1305,18 +858,7 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
         if (mounted && title != null) {
           setState(() => _pageTitle = title);
         }
-        if (widget.enableMediaDetection) {
-          await controller.evaluateJavascript(source: _videoDetectionScript);
-        }
-      },
-      onUpdateVisitedHistory: (controller, url, isReload) {
-        final pageUrl = url?.toString() ?? '';
-        _currentPageUrl = pageUrl;
-        final platform = _socialPlatform;
-        if (platform != null) {
-          _requestedSocialPost ??= socialPostIdentity(pageUrl, platform);
-        }
-        if (mounted) setState(() => _urlBarController.text = pageUrl);
+        await controller.evaluateJavascript(source: _videoDetectionScript);
       },
       onReceivedError: (controller, request, error) {
         debugPrint(
@@ -1324,96 +866,6 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
         );
       },
     );
-  }
-
-  Future<void> _handleDownloadStartRequest(
-    inapp.InAppWebViewController controller,
-    inapp.DownloadStartRequest request,
-  ) async {
-    final uri = Uri.tryParse(request.url.toString());
-    if (uri == null ||
-        (!uri.isScheme('http') && !uri.isScheme('https')) ||
-        uri.host.isEmpty ||
-        uri.userInfo.isNotEmpty) {
-      return;
-    }
-
-    final mimeType = request.mimeType?.trim().toLowerCase();
-    final isMediaMime =
-        mimeType?.startsWith('video/') == true ||
-        mimeType?.startsWith('audio/') == true;
-    if (!isDirectMediaUrl(uri) && !isMediaMime) return;
-
-    final suggestedName = request.suggestedFilename?.trim();
-    final pathName = uri.pathSegments.isEmpty ? '' : uri.pathSegments.last;
-    var fileName = (suggestedName?.isNotEmpty == true)
-        ? suggestedName!
-        : pathName;
-    if (fileName.isEmpty || fileName == '.' || fileName == '..') {
-      fileName = mimeType?.startsWith('audio/') == true
-          ? 'vidsave_audio.mp3'
-          : 'vidsave_video.mp4';
-    }
-    fileName = fileName.replaceAll(RegExp(r'[\\/:*?"<>|\r\n\t]+'), '_').trim();
-    final mimeExtension = switch (mimeType) {
-      'video/mp4' => 'mp4',
-      'video/webm' => 'webm',
-      'video/quicktime' => 'mov',
-      'audio/mpeg' => 'mp3',
-      'audio/mp4' => 'm4a',
-      'audio/wav' => 'wav',
-      'audio/aac' => 'aac',
-      'audio/ogg' => 'ogg',
-      'audio/flac' => 'flac',
-      _ => null,
-    };
-    if (mimeExtension != null &&
-        !fileName.toLowerCase().endsWith('.$mimeExtension')) {
-      fileName = '$fileName.$mimeExtension';
-    }
-
-    try {
-      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-        await _downloadsChannel.invokeMethod<int>('enqueueBrowserDownload', {
-          'url': uri.toString(),
-          'fileName': fileName,
-          'mimeType': mimeType,
-          'userAgent': request.userAgent,
-        });
-      } else {
-        final downloadedFile = await MediaDownloader().download(
-          ResolvedMedia(
-            url: uri,
-            fileName: fileName,
-            mimeType: mimeType,
-            downloadHeaders: {
-              if (request.userAgent?.isNotEmpty == true)
-                'User-Agent': request.userAgent!,
-            },
-          ),
-        );
-        if (!mounted) return;
-        showMicroToast(
-          context,
-          message:
-              'Başarıyla indirildi: ${downloadedFile.path.split(Platform.pathSeparator).last}',
-          isSuccess: true,
-        );
-        return;
-      }
-
-      if (mounted) {
-        showMicroToast(
-          context,
-          message: 'İndirme cihazın İndirilenler kuyruğuna eklendi.',
-          isSuccess: true,
-        );
-      }
-    } on PlatformException catch (error) {
-      if (mounted) DownloadExceptionHandler.showErrorSnackBar(context, error);
-    } catch (error) {
-      if (mounted) DownloadExceptionHandler.showErrorSnackBar(context, error);
-    }
   }
 
   @override
@@ -1468,50 +920,6 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
         body: Stack(
           children: [
             _buildWebView(),
-            if (_automaticKind != null && !_automaticDownloadStarted)
-              Positioned(
-                left: 8,
-                right: 8,
-                top: 8,
-                child: Material(
-                  color: const Color(0xFF1E2630),
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          _automaticUnsupportedStream
-                              ? 'Video doğrudan bir bağlantı sunmuyor; '
-                                    'otomatik indirme bu akışta desteklenmeyebilir.'
-                              : 'Gerekirse hesabınıza giriş yapın ve bu videoyu açın. '
-                                    'Video bağlantısı yakalandığında indirme başlayacak.',
-                          style: const TextStyle(color: Colors.white),
-                        ),
-                        if (_socialPlatform == SocialWebPlatform.instagram)
-                          Wrap(
-                            spacing: 8,
-                            children: [
-                              TextButton(
-                                onPressed: _openInstagramLogin,
-                                child: const Text('Instagram’a giriş yap'),
-                              ),
-                              TextButton(
-                                onPressed: () => _controller?.loadUrl(
-                                  urlRequest: inapp.URLRequest(
-                                    url: inapp.WebUri(widget.initialUrl),
-                                  ),
-                                ),
-                                child: const Text('Videoya dön'),
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
             if (_isLoading && _controller != null)
               const LinearProgressIndicator(
                 minHeight: 3,
@@ -1522,10 +930,7 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
         ),
         floatingActionButton: _isInlineDownloading
             ? Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                 decoration: BoxDecoration(
                   color: const Color(0xFF1E2630),
                   borderRadius: BorderRadius.circular(24),
@@ -1550,7 +955,7 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
                     ),
                     const SizedBox(width: 10),
                     Text(
-                      'İndiriliyor${_inlineDownloadProgress == null ? '' : ': %${_inlineDownloadProgress!.toInt()}'}${_inlineDownloadSpeed.isNotEmpty ? ' • $_inlineDownloadSpeed' : ''}',
+                      'İndiriliyor: %${_inlineDownloadProgress.toInt()}${_inlineDownloadSpeed.isNotEmpty ? ' • $_inlineDownloadSpeed' : ''}',
                       style: const TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.bold,
@@ -1559,12 +964,6 @@ class InAppMediaBrowserScreenState extends State<InAppMediaBrowserScreen> {
                     ),
                   ],
                 ),
-              )
-            : _automaticDownloadFailed
-            ? FloatingActionButton.extended(
-                onPressed: _triggerDownload,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Tekrar dene'),
               )
             : null,
       ),

@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vid_downloader_app/admob_banner_widget.dart';
+import 'package:vid_downloader_app/admob_service.dart';
 import 'package:vid_downloader_app/app_localizations.dart';
 import 'package:vid_downloader_app/auth_service.dart';
 import 'package:vid_downloader_app/backend_settings.dart';
@@ -256,7 +257,7 @@ void main() {
     );
 
     testWidgets(
-      'HomeScreen renders ProServerRewardCard and AdmobBannerWidget at bottom',
+      'HomeScreen shows reward and banner only when ads are enabled',
       (tester) async {
         tester.view.physicalSize = const Size(1080, 2400);
         tester.view.devicePixelRatio = 2;
@@ -270,8 +271,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byType(ProServerRewardCard), findsOneWidget);
-        expect(find.byType(AdmobBannerWidget), findsOneWidget);
+        expect(find.byType(ProServerRewardCard),
+            AdmobService.enableAds ? findsOneWidget : findsNothing);
+        expect(find.byType(AdmobBannerWidget),
+            AdmobService.enableAds ? findsOneWidget : findsNothing);
       },
     );
   });

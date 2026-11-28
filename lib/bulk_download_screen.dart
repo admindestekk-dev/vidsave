@@ -527,12 +527,14 @@ class _BulkDownloadScreenState extends State<BulkDownloadScreen> {
           ),
         ),
       ),
-      bottomNavigationBar: const SafeArea(
-        top: false,
-        child: AdmobBannerWidget(
-          margin: EdgeInsets.only(top: 4, bottom: 6),
-        ),
-      ),
+      bottomNavigationBar: AdmobService.enableAds
+          ? const SafeArea(
+              top: false,
+              child: AdmobBannerWidget(
+                margin: EdgeInsets.only(top: 4, bottom: 6),
+              ),
+            )
+          : null,
     );
   }
 
