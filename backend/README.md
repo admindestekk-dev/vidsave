@@ -7,13 +7,16 @@ Both dependencies must be installed in the same Python environment as yt-dlp.
 Impersonation does not guarantee access: private content, regional restrictions,
 rate limits, or a platform HTTP 403 can still prevent a download.
 
-For Instagram, set `INSTAGRAM_COOKIES_TXT` to the server-local path of a
-Netscape-format cookie file for an account authorized to view the content.
-Keep that file outside version control and restrict its permissions. The server
-uses a temporary copy so yt-dlp cannot overwrite the original. When no
-Instagram cookies are available or Instagram rejects access, the API reports
-`INSTAGRAM_LOGIN_REQUIRED`; an invalid configured path is a server configuration
-error. Cookies can expire and access remains subject to Instagram's policies.
+For Instagram, set `INSTAGRAM_COOKIES_TXT` to the **contents** of a
+Netscape-format cookie file for an account authorized to view the content,
+not its path. Actual line breaks and literal `\n` sequences are supported.
+Keep this value secret and outside version control. At startup the server
+writes it to `/tmp/instagram_cookies.txt` (with owner-only permissions on
+POSIX systems) and passes the file to all yt-dlp invocations. yt-dlp may update that temporary
+file. Restart the server after changing the environment variable. If the file
+cannot be created, startup fails. When no Instagram cookies are available or
+Instagram rejects access, the API reports `INSTAGRAM_LOGIN_REQUIRED`.
+Cookies can expire and access remains subject to Instagram's policies.
 Set `VIDSAVE_API_KEY` in the process environment or in the project-root `.env`
 file; `.env` values are loaded without overriding values already supplied by
 the hosting environment. Keep `.env` out of version control. Requests return

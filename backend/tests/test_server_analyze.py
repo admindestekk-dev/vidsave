@@ -96,7 +96,7 @@ class AnalyzeEndpointTests(unittest.TestCase):
 
     def test_instagram_without_cookies_returns_login_code(self):
         with (
-            patch.dict(os.environ, {"INSTAGRAM_COOKIES_TXT": ""}),
+            patch.object(server, "INSTAGRAM_COOKIE_FILE", None),
             patch.object(server, "_get_platform_cookie_file", return_value=None),
             patch.object(server, "_unshorten_redirects", side_effect=lambda url: url),
         ):
@@ -107,60 +107,88 @@ class AnalyzeEndpointTests(unittest.TestCase):
         self.assertEqual(res.status_code, 403)
         self.assertEqual(res.get_json()["error"]["code"], "INSTAGRAM_LOGIN_REQUIRED")
 
-    def test_invalid_instagram_cookie_configuration_is_not_login_error(self):
-        with (
-            patch.dict(os.environ, {"INSTAGRAM_COOKIES_TXT": "missing-cookie-file"}),
-            patch.object(server, "_unshorten_redirects", side_effect=lambda url: url),
-        ):
-            res = self.client.post(
-                "/api/analyze",
-                json={"url": "https://www.instagram.com/reel/abc/"},
-            )
-        self.assertEqual(res.status_code, 503)
-        self.assertEqual(res.get_json()["error"]["code"], "instagram.cookie_config_invalid")
-
-    def test_instagram_ip_block_returns_login_code_and_preserves_cookie_file(self):
+    def test_cookie_environment_content_is_written_with_newlines(self):
         with tempfile.TemporaryDirectory() as directory:
-            original = Path(directory) / "cookies.txt"
-            original.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
-            used_paths = []
-
-            def blocked(cmd, **kwargs):
-                copy = Path(cmd[cmd.index("--cookies") + 1])
-                used_paths.append(copy)
-                self.assertEqual(copy.read_text(encoding="utf-8"), original.read_text())
-                copy.write_text("updated by yt-dlp", encoding="utf-8")
-                return subprocess.CompletedProcess(cmd, 1, "", "ERROR: HTTP Error 403: Forbidden")
-
+            cookie_path = Path(directory) / "instagram_cookies.txt"
+            content = "# Netscape HTTP Cookie File\\n# comment\n.instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\tvalue"
             with (
-                patch.dict(os.environ, {"INSTAGRAM_COOKIES_TXT": str(original)}),
-                patch.object(server, "_unshorten_redirects", side_effect=lambda url: url),
-                patch.object(server, "_execute_ytdlp", side_effect=blocked),
+                patch.dict(os.environ, {"INSTAGRAM_COOKIES_TXT": content}),
+                patch.object(server, "INSTAGRAM_COOKIE_PATH", str(cookie_path)),
             ):
-                res = self.client.post(
-                    "/api/analyze",
-                    json={"url": "https://www.instagram.com/reel/abc/"},
-                )
-            self.assertEqual(res.status_code, 403)
-            self.assertEqual(res.get_json()["error"]["code"], "INSTAGRAM_LOGIN_REQUIRED")
-            self.assertEqual(original.read_text(encoding="utf-8"), "# Netscape HTTP Cookie File\n")
-            self.assertTrue(used_paths)
-            self.assertFalse(used_paths[0].exists())
+                self.assertEqual(server._configure_instagram_cookies(), str(cookie_path))
+            self.assertEqual(cookie_path.read_bytes(), content.replace("\\n", "\n").encode() + b"\n")
+            from yt_dlp.cookies import load_cookies
+            jar = load_cookies(str(cookie_path), None, None)
+            self.assertEqual([(cookie.name, cookie.value) for cookie in jar], [("sessionid", "value")])
 
-    def test_instagram_metadata_uses_configured_cookie_file(self):
+    def test_instagram_uses_database_cookie_when_environment_is_unset(self):
+        with (
+            patch.object(server, "INSTAGRAM_COOKIE_FILE", None),
+            patch.object(server, "_get_platform_cookie_file", return_value="db-cookie.txt"),
+        ):
+            with server._instagram_cookie_file("https://instagram.com/reel/abc/") as path:
+                self.assertEqual(path, "db-cookie.txt")
+
+    def test_empty_cookie_environment_does_not_use_existing_file(self):
         with tempfile.TemporaryDirectory() as directory:
-            original = Path(directory) / "cookies.txt"
-            original.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+            cookie_path = Path(directory) / "instagram_cookies.txt"
+            cookie_path.write_text("existing", encoding="utf-8")
+            for content in ("", " \n "):
+                with (
+                    patch.dict(os.environ, {"INSTAGRAM_COOKIES_TXT": content}),
+                    patch.object(server, "INSTAGRAM_COOKIE_PATH", str(cookie_path)),
+                ):
+                    self.assertIsNone(server._configure_instagram_cookies())
+            self.assertEqual(cookie_path.read_text(encoding="utf-8"), "existing")
+
+    def test_cookie_file_write_failure_is_explicit(self):
+        with (
+            patch.dict(os.environ, {"INSTAGRAM_COOKIES_TXT": "cookies"}),
+            patch.object(server.tempfile, "NamedTemporaryFile", side_effect=OSError("denied")),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "çerez dosyası oluşturulamadı"):
+                server._configure_instagram_cookies()
+
+    def test_configured_cookies_are_used_for_metadata_and_download(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cookie_path = str(Path(directory) / "instagram_cookies.txt")
+            commands = []
+
             def extracted(cmd, **kwargs):
-                copy = Path(cmd[cmd.index("--cookies") + 1])
-                self.assertEqual(copy.read_bytes(), original.read_bytes())
+                commands.append(cmd)
+                if "-o" in cmd:
+                    (Path(directory) / "job.mp4").write_bytes(b"video")
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
                 return subprocess.CompletedProcess(cmd, 0, '{"id":"reel123"}', "")
+
             with (
-                patch.dict(os.environ, {"INSTAGRAM_COOKIES_TXT": str(original)}),
+                patch.object(server, "INSTAGRAM_COOKIE_FILE", cookie_path),
+                patch.object(server, "WORK_DIR", directory),
+                patch.object(server, "FFMPEG_PATH", "ffmpeg"),
                 patch.object(server, "_execute_ytdlp", side_effect=extracted),
             ):
                 info = server._run_json("https://instagram.com/reel/abc/", "video")
+                server._download_job_to_disk(server.Job(
+                    id="job", kind="video", source="https://example.com/video",
+                ))
+                search_args = server._base_args(allow_playlist_items=True)
             self.assertEqual(info["id"], "reel123")
+            for args in [*commands, search_args]:
+                self.assertEqual(args[args.index("--cookies") + 1], cookie_path)
+
+    def test_instagram_ip_block_with_configured_cookies_returns_login_code(self):
+        with (
+            patch.object(server, "INSTAGRAM_COOKIE_FILE", "configured-cookies.txt"),
+            patch.object(server, "_unshorten_redirects", side_effect=lambda url: url),
+            patch.object(server, "_execute_ytdlp", return_value=subprocess.CompletedProcess(
+                [], 1, "", "ERROR: HTTP Error 403: Forbidden",
+            )),
+        ):
+            res = self.client.post(
+                "/api/analyze", json={"url": "https://www.instagram.com/reel/abc/"},
+            )
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.get_json()["error"]["code"], "INSTAGRAM_LOGIN_REQUIRED")
 
     def test_instagram_job_preserves_login_code(self):
         job = server.Job(id="ig-test", kind="video", source="https://instagram.com/reel/abc/")

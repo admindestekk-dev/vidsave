@@ -60,6 +60,37 @@ def _load_environment(dotenv_path: Path | None = None) -> None:
 
 _load_environment()
 
+INSTAGRAM_COOKIE_PATH = "/tmp/instagram_cookies.txt"
+
+
+def _configure_instagram_cookies() -> str | None:
+    content = os.environ.get("INSTAGRAM_COOKIES_TXT", "")
+    if not content.strip():
+        return None
+
+    content = content.replace("\\r\\n", "\n").replace("\\n", "\n")
+    if not content.endswith("\n"):
+        content += "\n"
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n",
+            dir=os.path.dirname(INSTAGRAM_COOKIE_PATH),
+            prefix=".instagram-cookies-", delete=False,
+        ) as cookie_file:
+            temporary_path = cookie_file.name
+            cookie_file.write(content)
+        os.replace(temporary_path, INSTAGRAM_COOKIE_PATH)
+    except OSError as exc:
+        raise RuntimeError("Instagram çerez dosyası oluşturulamadı.") from exc
+    finally:
+        if temporary_path and os.path.exists(temporary_path):
+            os.unlink(temporary_path)
+    return INSTAGRAM_COOKIE_PATH
+
+
+INSTAGRAM_COOKIE_FILE = _configure_instagram_cookies()
+
 for _bin_candidate in [_root_dir / "bin", _server_dir / "bin", Path.home() / ".local" / "bin"]:
     if _bin_candidate.is_dir() and str(_bin_candidate) not in os.environ.get("PATH", ""):
         os.environ["PATH"] = f"{_bin_candidate}:{os.environ.get('PATH', '')}"
@@ -628,10 +659,6 @@ class InstagramLoginRequired(RuntimeError):
         super().__init__(_INSTAGRAM_LOGIN_MESSAGE)
 
 
-class InstagramCookieConfigurationError(RuntimeError):
-    pass
-
-
 def _is_instagram_url(url: str) -> bool:
     host = (urllib.parse.urlsplit(url).hostname or "").lower()
     return any(host == domain or host.endswith("." + domain)
@@ -644,30 +671,10 @@ def _instagram_cookie_file(url: str):
         yield None
         return
 
-    configured = os.environ.get("INSTAGRAM_COOKIES_TXT", "").strip()
-    if not configured:
-        cookiefile = _get_platform_cookie_file("instagram")
-        if not cookiefile:
-            raise InstagramLoginRequired()
-        yield cookiefile
-        return
-
-    # yt-dlp may rewrite its cookie file; never modify the configured original.
-    temporary_path = None
-    try:
-        try:
-            with tempfile.NamedTemporaryFile(prefix="instagram-", suffix=".txt", delete=False) as copy:
-                temporary_path = copy.name
-                with open(configured, "rb") as source:
-                    shutil.copyfileobj(source, copy)
-        except OSError as exc:
-            raise InstagramCookieConfigurationError(
-                "Instagram çerez dosyası okunamadı."
-            ) from exc
-        yield temporary_path
-    finally:
-        if temporary_path is not None:
-            os.unlink(temporary_path)
+    cookiefile = INSTAGRAM_COOKIE_FILE or _get_platform_cookie_file("instagram")
+    if not cookiefile:
+        raise InstagramLoginRequired()
+    yield cookiefile
 
 
 def _raise_ytdlp_error(url: str, message: str) -> None:
@@ -831,6 +838,8 @@ ydl_opts: dict[str, Any] = {
     "http_chunk_size": 1024 * 1024,  # 1MB dengeli parça sınırı
 }
 YTDLP_UNIVERSAL_OPTS: dict[str, Any] = ydl_opts
+if INSTAGRAM_COOKIE_FILE:
+    ydl_opts["cookiefile"] = INSTAGRAM_COOKIE_FILE
 
 
 def _ytdlp_prefix() -> list[str]:
@@ -1278,8 +1287,11 @@ def _base_args(
         ]
     if referer:
         args += ["--referer", referer]
-    if cookiefile and os.path.exists(cookiefile):
-        args += ["--cookies", cookiefile]
+    effective_cookiefile = INSTAGRAM_COOKIE_FILE or (
+        cookiefile if cookiefile and os.path.exists(cookiefile) else None
+    )
+    if effective_cookiefile:
+        args += ["--cookies", effective_cookiefile]
     elif COOKIES_BROWSER:
         args += ["--cookies-from-browser", COOKIES_BROWSER]
     # yt-dlp aborts every extraction with "impersonate target not available"
@@ -2860,11 +2872,6 @@ def api_analyze() -> Response | tuple[Response, int]:
             status="error",
             error={"code": INSTAGRAM_LOGIN_REQUIRED, "message": _INSTAGRAM_LOGIN_MESSAGE},
         ), 403
-    except InstagramCookieConfigurationError:
-        return jsonify(
-            status="error",
-            error={"code": "instagram.cookie_config_invalid", "message": "Instagram çerez dosyası okunamadı."},
-        ), 503
     except Exception as ytdlp_err:
         logging.warning("yt-dlp analyze error for %s: %s", target_url, ytdlp_err)
         if lookup_url != target_url:
