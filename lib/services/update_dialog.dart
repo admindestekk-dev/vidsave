@@ -4,28 +4,43 @@ import 'package:flutter/material.dart';
 
 import 'app_update_service.dart';
 
+typedef FlexibleUpdateStarter = Future<void> Function({
+  VoidCallback? onDownloaded,
+});
+
 /// VidSave Tasarım Dilinde Modern ve Kullanıcı Dostu Güncelleme İletişim Kutusu.
 ///
 /// Zorunlu (force/mandatory) güncellemelerde kapatılamaz (`barrierDismissible: false`),
 /// esnek (optional) güncellemelerde ise "Daha Sonra" seçeneği sunar.
 class UpdateDialog extends StatefulWidget {
-  const UpdateDialog({super.key, required this.updateResult, this.onLater});
+  const UpdateDialog({
+    super.key,
+    required this.updateResult,
+    this.onLater,
+    this.flexibleUpdateStarter,
+  });
 
   final AppUpdateCheckResult updateResult;
   final VoidCallback? onLater;
+  final FlexibleUpdateStarter? flexibleUpdateStarter;
 
   /// Kolayca güncelleme modalını açmak için statik yardımcı metot
   static Future<void> show(
     BuildContext context, {
     required AppUpdateCheckResult updateResult,
     VoidCallback? onLater,
+    FlexibleUpdateStarter? flexibleUpdateStarter,
   }) async {
     return showDialog<void>(
       context: context,
       barrierDismissible: !updateResult.isMandatory,
       builder: (ctx) => PopScope(
         canPop: !updateResult.isMandatory,
-        child: UpdateDialog(updateResult: updateResult, onLater: onLater),
+        child: UpdateDialog(
+          updateResult: updateResult,
+          onLater: onLater,
+          flexibleUpdateStarter: flexibleUpdateStarter,
+        ),
       ),
     );
   }
@@ -38,6 +53,24 @@ class _UpdateDialogState extends State<UpdateDialog> {
   bool _isLoading = false;
   String? _statusMessage;
 
+  void _onFlexibleUpdateDownloaded() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text(
+          'Güncelleme indirildi! Yüklemeyi tamamlamak için dokunun.',
+        ),
+        action: SnackBarAction(
+          label: 'YÜKLE',
+          onPressed: () {
+            AppUpdateService.instance.completeFlexibleUpdate();
+          },
+        ),
+        duration: const Duration(seconds: 15),
+      ),
+    );
+  }
+
   Future<void> _handleUpdate() async {
     final updateResult = widget.updateResult;
 
@@ -48,7 +81,8 @@ class _UpdateDialogState extends State<UpdateDialog> {
 
     try {
       // 1. Eğer Google Play resmi In-App Update kullanılabilir durumdaysa
-      if (Platform.isAndroid && updateResult.playStoreUpdateInfo != null) {
+      if ((Platform.isAndroid || widget.flexibleUpdateStarter != null) &&
+          updateResult.playStoreUpdateInfo != null) {
         final info = updateResult.playStoreUpdateInfo!;
 
         if (updateResult.isMandatory && info.immediateUpdateAllowed) {
@@ -61,27 +95,16 @@ class _UpdateDialogState extends State<UpdateDialog> {
           setState(() {
             _statusMessage = 'Güncelleme arka planda indiriliyor…';
           });
-          await AppUpdateService.instance.triggerFlexibleUpdate(
-            onDownloaded: () {
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: const Text(
-                      'Güncelleme indirildi! Yüklemeyi tamamlamak için dokunun.',
-                    ),
-                    action: SnackBarAction(
-                      label: 'YÜKLE',
-                      onPressed: () {
-                        AppUpdateService.instance.completeFlexibleUpdate();
-                      },
-                    ),
-                    duration: const Duration(seconds: 15),
-                  ),
-                );
-                Navigator.of(context, rootNavigator: true).pop();
-              }
-            },
-          );
+          final startFlexibleUpdate = widget.flexibleUpdateStarter;
+          if (startFlexibleUpdate != null) {
+            await startFlexibleUpdate(
+              onDownloaded: _onFlexibleUpdateDownloaded,
+            );
+          } else {
+            await AppUpdateService.instance.triggerFlexibleUpdate(
+              onDownloaded: _onFlexibleUpdateDownloaded,
+            );
+          }
           if (mounted) Navigator.of(context, rootNavigator: true).pop();
           return;
         }
