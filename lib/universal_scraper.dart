@@ -8,6 +8,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt_exp;
 
 import 'app_dio.dart';
+import 'backend_media_resolver.dart';
+import 'backend_settings.dart';
 import 'download_exception_handler.dart';
 import 'media_downloader.dart';
 import 'remote_config_service.dart';
@@ -169,7 +171,11 @@ class UniversalScraper {
     Dio? dioClient,
     yt_exp.YoutubeExplode? youtubeExplode,
     UniversalCookieManager? cookieManager,
+    MediaResolver? backendResolver,
   }) : _cookieManager = cookieManager ?? UniversalCookieManager(),
+       _backendResolver = backendResolver ?? BackendMediaResolver(
+         settingsStore: SecureBackendSettingsStore(),
+       ),
        _yt = youtubeExplode ?? yt_exp.YoutubeExplode() {
     _dio = dioClient ?? _createConfiguredDio();
   }
@@ -185,6 +191,7 @@ class UniversalScraper {
   late final Dio _dio;
   final yt_exp.YoutubeExplode _yt;
   final UniversalCookieManager _cookieManager;
+  final MediaResolver _backendResolver;
 
   Dio get dio => _dio;
   yt_exp.YoutubeExplode get yt => _yt;
@@ -932,178 +939,11 @@ class UniversalScraper {
     }
   }
 
-  /// E) INSTAGRAM: eeinstagram / vxinstagram yüksek hızlı CDN köprüleri
-  /// ve CookieManager oturum çerezleri üzerinden videoları ve fotoğrafları çözer.
+  /// E) INSTAGRAM: sunucudaki çerezlerle çözümleme.
   Future<ResolvedMedia> extractInstagram(
     Uri source, {
     DownloadKind kind = DownloadKind.video,
-  }) async {
-    try {
-      final sourceStr = source.toString();
-      final shortcodeMatch = RegExp(
-        r'(?:/(?:p|reel|reels|tv|share/reel|share/p)/)([a-zA-Z0-9_-]+)',
-      ).firstMatch(sourceStr);
-      final shortcode = shortcodeMatch?.group(1);
-
-      if (shortcode != null && shortcode.isNotEmpty) {
-        // 1. eeinstagram ve vxinstagram aktif CDN köprüleri üzerinden garantili çözümleme
-        final bridgeEndpoints = [
-          'https://eeinstagram.com/reel/$shortcode/',
-          'https://vxinstagram.com/reel/$shortcode/',
-          'https://eeinstagram.com/p/$shortcode/',
-          'https://vxinstagram.com/p/$shortcode/',
-        ];
-
-        for (final bridgeUrl in bridgeEndpoints) {
-          try {
-            final bridgeRes = await _dio.get<String>(
-              bridgeUrl,
-              options: Options(
-                headers: {
-                  'User-Agent':
-                      'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)',
-                  'Accept':
-                      'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-                },
-                validateStatus: (status) => status != null && status < 400,
-              ),
-            );
-
-            final html = bridgeRes.data ?? '';
-            final videoMatch = RegExp(
-                  r'''<meta[^>]+property=["']og:video(?::secure_url)?["'][^>]+content=["']([^"']+)["']''',
-                ).firstMatch(html) ??
-                RegExp(
-                  r'''<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:video(?::secure_url)?["']''',
-                ).firstMatch(html);
-
-            if (videoMatch != null) {
-              var videoUrl = videoMatch.group(1)!;
-              if (videoUrl.startsWith('/')) {
-                final bridgeUri = Uri.parse(bridgeUrl);
-                videoUrl = '${bridgeUri.scheme}://${bridgeUri.host}$videoUrl';
-              }
-
-              // Doğrudan CDN yönlendirmesini al (varsa)
-              String directVideoUrl = videoUrl;
-              try {
-                final locRes = await _dio.get<dynamic>(
-                  videoUrl,
-                  options: Options(
-                    followRedirects: false,
-                    validateStatus: (status) => status != null && status < 400,
-                    headers: {'User-Agent': kUniversalMobileUserAgent},
-                  ),
-                );
-                final location = locRes.headers.value('location');
-                if (location != null && location.isNotEmpty) {
-                  directVideoUrl = location;
-                }
-              } catch (_) {}
-
-              final cleanUrl = evrenselTemizUrlShield(directVideoUrl);
-              return ResolvedMedia(
-                url: Uri.parse(cleanUrl),
-                fileName:
-                    'instagram_${shortcode}_${DateTime.now().millisecondsSinceEpoch}.mp4',
-                downloadHeaders: {
-                  'Referer': 'https://www.instagram.com/',
-                  'User-Agent': kUniversalMobileUserAgent,
-                },
-              );
-            }
-
-            final imageMatch = RegExp(
-                  r'''<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']''',
-                ).firstMatch(html) ??
-                RegExp(
-                  r'''<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']''',
-                ).firstMatch(html);
-
-            if (kind == DownloadKind.photo && imageMatch != null) {
-              var imageUrl = imageMatch.group(1)!;
-              if (imageUrl.startsWith('/')) {
-                final bridgeUri = Uri.parse(bridgeUrl);
-                imageUrl = '${bridgeUri.scheme}://${bridgeUri.host}$imageUrl';
-              }
-              final cleanUrl = evrenselTemizUrlShield(imageUrl);
-              return ResolvedMedia(
-                url: Uri.parse(cleanUrl),
-                fileName:
-                    'instagram_${shortcode}_${DateTime.now().millisecondsSinceEpoch}.jpg',
-                downloadHeaders: {
-                  'Referer': 'https://www.instagram.com/',
-                  'User-Agent': kUniversalMobileUserAgent,
-                },
-              );
-            }
-          } catch (_) {}
-        }
-      }
-
-      // 2. Oturum Çerezi Enjeksiyonu ile Doğrudan Instagram HTML Sayfasını İndir
-      final res = await _dio.get<String>(source.toString());
-      final html = res.data ?? '';
-
-      final igPatterns = <RegExp>[];
-      final remoteIg = RemoteConfigService.instance.instagramRegex;
-      if (remoteIg.isNotEmpty) {
-        for (final p in remoteIg.split('|')) {
-          if (p.trim().isNotEmpty) {
-            try {
-              igPatterns.add(RegExp(p.trim()));
-            } catch (_) {}
-          }
-        }
-      }
-      igPatterns.addAll([
-        RegExp(r'"download_url":"(.*?)"'),
-        RegExp(r'<meta\s+property="og:video"\s+content="([^"]+)"'),
-        RegExp(r'<meta\s+content="([^"]+)"\s+property="og:video"'),
-        RegExp(r'"video_url":\s*"([^"]+)"'),
-      ]);
-
-      for (final pattern in igPatterns) {
-        final match = pattern.firstMatch(html);
-        if (match != null) {
-          final rawUrl = (match.groupCount >= 1 ? match.group(1) : null) ?? match.group(0)!;
-          final cleanUrl = evrenselTemizUrlShield(rawUrl);
-          return ResolvedMedia(
-            url: Uri.parse(cleanUrl),
-            fileName: 'instagram_${DateTime.now().millisecondsSinceEpoch}.mp4',
-            downloadHeaders: {
-              'Referer': 'https://www.instagram.com/',
-              'User-Agent': RemoteConfigService.instance.userAgent.isNotEmpty
-                  ? RemoteConfigService.instance.userAgent
-                  : kUniversalMobileUserAgent,
-            },
-          );
-        }
-      }
-
-      // 3. Instagram Fotoğraf (og:image) Desteği
-      final ogImage = RegExp(r'<meta\s+property="og:image"\s+content="([^"]+)"')
-          .firstMatch(html);
-      if (kind == DownloadKind.photo && ogImage != null) {
-        final cleanUrl = evrenselTemizUrlShield(ogImage.group(1)!);
-        return ResolvedMedia(
-          url: Uri.parse(cleanUrl),
-          fileName: 'instagram_${DateTime.now().millisecondsSinceEpoch}.jpg',
-          downloadHeaders: {
-            'Referer': 'https://www.instagram.com/',
-            'User-Agent': kUniversalMobileUserAgent,
-          },
-        );
-      }
-
-      throw const MediaResolverException(
-        'Instagram medya URL\'si korumalı veya oturum çerezi gerektiriyor. Bu videoyu Web Tarayıcısı sekmesinden Instagram\'a giriş yaparak doğrudan ve hatasız indirebilirsiniz.',
-      );
-    } catch (e) {
-      if (e is MediaResolverException) rethrow;
-      throw MediaResolverException('Instagram çözme hatası: $e');
-    }
-  }
+  }) => _backendResolver.resolve(source, kind);
 
   /// F) FACEBOOK: CookieManager oturum çerezlerini (c_user, xs) isteğe
   /// ekleyerek HD veya SD video kaynaklarını ayıklar.
@@ -1944,6 +1784,17 @@ class UniversalScraper {
     final effectiveSource = Uri.tryParse(cleanSourceStr) ?? source;
     final host = effectiveSource.host.toLowerCase();
 
+    if (isInstagramUrl(effectiveSource)) {
+      return _backendResolver.resolve(
+        effectiveSource,
+        kind,
+        height: height,
+        startTime: startTime,
+        endTime: endTime,
+        audioEffect: audioEffect,
+      );
+    }
+
     if (isDirectMediaUrl(effectiveSource)) {
       final rawName = effectiveSource.pathSegments.isEmpty
           ? 'vidsave_media.mp4'
@@ -1983,8 +1834,6 @@ class UniversalScraper {
         );
       } else if (host.contains('tiktok.com') || host.contains('douyin.com')) {
         result = await extractTikTok(effectiveSource);
-      } else if (host.contains('instagram.com') || host.contains('instagr.am')) {
-        result = await extractInstagram(effectiveSource, kind: kind);
       } else if (host.contains('facebook.com') ||
           host.contains('fb.watch') ||
           host.contains('fb.com')) {
@@ -2149,6 +1998,10 @@ class UniversalScraper {
     final cleanSourceStr = evrenselTemizUrlShield(source.toString());
     final effectiveSource = Uri.tryParse(cleanSourceStr) ?? source;
     final host = effectiveSource.host.toLowerCase();
+
+    if (isInstagramUrl(effectiveSource)) {
+      return _backendResolver.preview(effectiveSource, kind);
+    }
 
     if (host.contains('youtube.com') || host.contains('youtu.be')) {
       final videoId = _extractYouTubeVideoId(effectiveSource);

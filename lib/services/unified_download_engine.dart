@@ -42,6 +42,8 @@ class UnifiedDownloadEngine {
     final cleanUrl = evrenselTemizUrl(urlOrQuery);
     final isUrl =
         cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://');
+    final uri = Uri.tryParse(cleanUrl);
+    final isInstagram = uri != null && isInstagramUrl(uri);
 
     final isCustomTestResolver =
         fallbackResolver != null &&
@@ -83,6 +85,7 @@ class UnifiedDownloadEngine {
           qualities: qualities,
         );
       } catch (e) {
+        if (isInstagram) rethrow;
         debugPrint(
           'UnifiedDownloadEngine: Sunucu önizlemesi yapılamadı ($e), yedek motora geçiliyor...',
         );
@@ -173,10 +176,11 @@ class UnifiedDownloadEngine {
           fallbackResolver is! BackendMediaResolver &&
           fallbackResolver is! ClientMediaResolver;
       final targetUri = Uri.tryParse(targetUrl);
+      final isInstagram = targetUri != null && isInstagramUrl(targetUri);
 
       AnalyzeResult? analyzeResult;
       if (!isCustomTestResolver &&
-          (targetUri == null || !isDirectMediaUrl(targetUri))) {
+          (isInstagram || targetUri == null || !isDirectMediaUrl(targetUri))) {
         try {
           analyzeResult = await ApiService.instance.analyze(
             url: targetUrl,
@@ -188,6 +192,7 @@ class UnifiedDownloadEngine {
             );
           }
         } catch (serverErr) {
+          if (isInstagram) rethrow;
           analyzeResult = null;
           debugPrint(
             'UnifiedDownloadEngine: Sunucu analizi yapılamadı ($serverErr), cihaz içi lokal motora geçiliyor...',
@@ -402,6 +407,7 @@ class UnifiedDownloadEngine {
           }
           return downloadedFile;
         } catch (serverStreamErr) {
+          if (isInstagram) rethrow;
           debugPrint(
             'UnifiedDownloadEngine: Sunucu akış indirmesi başarısız oldu ($serverStreamErr). Cihaz içi emniyet motoruna geçiliyor...',
           );

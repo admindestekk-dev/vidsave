@@ -137,6 +137,7 @@ class ApiService {
 
   ApiService({String? baseUrl, Dio? dioClient, BackendSettingsStore? settingsStore})
     : _baseUrl = cleanBaseUrl(baseUrl),
+      _useConfiguredBaseUrl = baseUrl == null,
       _settingsStore = settingsStore ?? SecureBackendSettingsStore(),
       _dio =
           dioClient ??
@@ -168,6 +169,7 @@ class ApiService {
   }
 
   String _baseUrl;
+  bool _useConfiguredBaseUrl;
   final BackendSettingsStore _settingsStore;
   final Dio _dio;
 
@@ -177,6 +179,7 @@ class ApiService {
   /// Sunucu URL'sini çalışma zamanında dinamik olarak günceller
   void setBaseUrl(String newBaseUrl) {
     _baseUrl = cleanBaseUrl(newBaseUrl);
+    _useConfiguredBaseUrl = false;
   }
 
   Future<Map<String, String>> _backendHeaders(Uri target) async {
@@ -206,7 +209,12 @@ class ApiService {
       throw const ApiException('Lütfen geçerli bir bağlantı adresi girin.');
     }
 
-    final targetEndpoint = '$_baseUrl/api/analyze';
+    final settings = await _settingsStore.load();
+    final baseUrl = _useConfiguredBaseUrl && settings.isConfigured
+        ? settings.baseUri.origin
+        : _baseUrl;
+    _baseUrl = baseUrl;
+    final targetEndpoint = '$baseUrl/api/analyze';
     final apiHeaders = await _backendHeaders(Uri.parse(targetEndpoint));
 
     try {
@@ -214,7 +222,11 @@ class ApiService {
         targetEndpoint,
         data: {
           'url': cleanUrl,
-          'type': type.toLowerCase() == 'mp3' ? 'mp3' : 'video',
+          'type': switch (type.toLowerCase()) {
+            'mp3' || 'audio' => 'mp3',
+            'photo' || 'image' || 'picture' || 'foto' => 'photo',
+            _ => 'video',
+          },
         },
         options: Options(
           headers: {
@@ -261,7 +273,7 @@ class ApiService {
           break;
         case DioExceptionType.connectionError:
           friendlyMessage =
-              'Sunucuya ulaşılamıyor ($_baseUrl). Sunucunun açık ve erişilebilir olduğundan emin olun.';
+              'Sunucuya ulaşılamıyor ($baseUrl). Sunucunun açık ve erişilebilir olduğundan emin olun.';
           break;
         case DioExceptionType.badResponse:
           final code = dioErr.response?.statusCode;

@@ -16,14 +16,14 @@ const Map<String, String> kChromeMobileHeaders = {
 
 /// Client-side media resolver powered by the UniversalScraper engine.
 ///
-/// Fully decentralized and serverless:
-/// 1. YouTube & MP3: Uses youtube_explode_dart streamsClient to fetch manifests,
+/// 1. Instagram: Uses the configured backend and its server-side cookies.
+/// 2. YouTube & MP3: Uses youtube_explode_dart streamsClient to fetch manifests,
 ///    audio-only streams, and highest resolution video streams.
-/// 2. TikTok, Pinterest, Twitter (X): Follows redirects, fetches raw HTML, and extracts
+/// 3. TikTok, Pinterest, Twitter (X): Follows redirects, fetches raw HTML, and extracts
 ///    mp4/jpg using local script regex parsing.
-/// 3. Instagram & Facebook: Injects session cookies from CookieManager (InAppWebView / storage)
+/// 4. Facebook: Injects session cookies from CookieManager (InAppWebView / storage)
 ///    to bypass 403 bot and access barriers at zero cost.
-/// 4. Vimeo & Dailymotion: Resolves progressive mp4 stream manifests locally.
+/// 5. Vimeo & Dailymotion: Resolves progressive mp4 stream manifests locally.
 class ClientMediaResolver implements MediaResolver {
   ClientMediaResolver({
     Dio? dioClient,

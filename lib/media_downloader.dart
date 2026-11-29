@@ -43,6 +43,13 @@ abstract class MediaResolver {
 /// Whether we want the original video, an extracted audio track, or a photo/image.
 enum DownloadKind { video, audio, photo }
 
+bool isInstagramUrl(Uri uri) {
+  final host = uri.host.toLowerCase();
+  return ['instagram.com', 'instagr.am'].any(
+    (domain) => host == domain || host.endsWith('.$domain'),
+  );
+}
+
 /// One selectable resolution of a previewed link.
 class VideoQuality {
   const VideoQuality({

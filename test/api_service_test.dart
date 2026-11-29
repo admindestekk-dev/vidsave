@@ -7,6 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vid_downloader_app/api_service.dart';
 import 'package:vid_downloader_app/backend_settings.dart';
 import 'package:vid_downloader_app/home_screen.dart';
+import 'package:vid_downloader_app/media_downloader.dart';
+import 'package:vid_downloader_app/services/unified_download_engine.dart';
+import 'package:vid_downloader_app/subscription_screen.dart';
 
 class _SettingsStore implements BackendSettingsStore {
   const _SettingsStore(this.settings);
@@ -27,6 +30,82 @@ void main() {
   });
 
   group('ApiService Tests', () {
+    test('Instagram download and preview surface backend errors without local fallback', () async {
+      final previous = ApiService.instance;
+      final requests = <RequestOptions>[];
+      final dio = Dio();
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+        requests.add(options);
+        handler.resolve(Response(
+          requestOptions: options,
+          statusCode: 403,
+          data: {
+            'status': 'error',
+            'error': {'message': 'Sunucu erişemedi'},
+          },
+        ));
+      }));
+      ApiService.setInstance(ApiService(
+        settingsStore: const _SettingsStore(BackendSettings(
+          baseUrl: 'https://configured.example',
+          apiKey: 'test-key',
+        )),
+        dioClient: dio,
+      ));
+      addTearDown(() => ApiService.setInstance(previous));
+
+      await expectLater(
+        UnifiedDownloadEngine.instance.preview(
+          'https://instagram.com/reel/abc/', DownloadKind.video,
+        ),
+        throwsA(isA<ApiException>().having((e) => e.message, 'message', 'Sunucu erişemedi')),
+      );
+      await expectLater(
+        UnifiedDownloadEngine.instance.download(
+          rawUrl: 'https://instagram.com/reel/video.mp4',
+          type: 'video',
+          showSystemNotifications: false,
+        ),
+        throwsA(isA<ApiException>().having((e) => e.message, 'message', 'Sunucu erişemedi')),
+      );
+      expect(requests, hasLength(2));
+      for (final request in requests) {
+        expect(request.uri.toString(), 'https://configured.example/api/analyze');
+        expect(request.headers['X-Api-Key'], 'test-key');
+        expect(request.data['url'], startsWith('https://instagram.com/reel/'));
+      }
+    });
+
+    test('analyze sends Instagram photo requests as photos', () async {
+      final dio = Dio();
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+        expect(options.data, {'url': 'https://instagram.com/p/abc/', 'type': 'photo'});
+        handler.resolve(Response(
+          requestOptions: options,
+          statusCode: 200,
+          data: {
+            'status': 'success',
+            'download_url': '/download?job=photo',
+            'filename': 'photo.jpg',
+            'ext': 'jpg',
+          },
+        ));
+      }));
+      final api = ApiService(
+        baseUrl: 'https://vidsave.example',
+        dioClient: dio,
+        settingsStore: const _SettingsStore(BackendSettings(
+          baseUrl: 'https://vidsave.example',
+          apiKey: 'test-key',
+        )),
+      );
+      final result = await api.analyze(
+        url: 'https://instagram.com/p/abc/',
+        type: 'photo',
+      );
+      expect(result.isImage, isTrue);
+    });
+
     test('analyze sonucu uzantı, dosya adı ve URL üzerinden görseli tanır', () {
       AnalyzeResult result(String ext, String filename, String url) => AnalyzeResult(
         downloadUrl: url,
@@ -288,6 +367,49 @@ void main() {
   });
 
   group('QuickDownloadWindow Widget Tests', () {
+    testWidgets('Video İndir sends the Instagram link to the configured backend', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        SubscriptionScreen.prefKeyIsPremium: true,
+        SubscriptionScreen.prefKeyPremiumUntil: '2099-12-31T23:59:59Z',
+      });
+      final previous = ApiService.instance;
+      final requests = <RequestOptions>[];
+      final dio = Dio();
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+        requests.add(options);
+        handler.resolve(Response(
+          requestOptions: options,
+          statusCode: 403,
+          data: {'status': 'error', 'error': {'message': 'Sunucu erişemedi'}},
+        ));
+      }));
+      ApiService.setInstance(ApiService(
+        settingsStore: const _SettingsStore(BackendSettings(
+          baseUrl: 'https://configured.example',
+          apiKey: 'test-key',
+        )),
+        dioClient: dio,
+      ));
+      addTearDown(() => ApiService.setInstance(previous));
+
+      await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(body: QuickDownloadWindow()),
+      ));
+      await tester.enterText(
+        find.byType(TextField), 'https://instagram.com/reel/abc/',
+      );
+      await tester.tap(find.byKey(const Key('download_search_button')));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(requests, isNotEmpty);
+      expect(requests.first.uri.toString(), 'https://configured.example/api/analyze');
+      expect(requests.first.headers['X-Api-Key'], 'test-key');
+      expect(requests.first.data['url'], 'https://instagram.com/reel/abc/');
+    });
+
     testWidgets('Renders input field, Video İndir, and MP3 İndir buttons', (
       tester,
     ) async {

@@ -1,11 +1,14 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:dio/dio.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:vid_downloader_app/backend_media_resolver.dart';
 import 'package:vid_downloader_app/backend_settings.dart';
+import 'package:vid_downloader_app/client_media_resolver.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
+import 'package:vid_downloader_app/universal_scraper.dart';
 
 void main() {
   group('BackendSettings', () {
@@ -316,6 +319,130 @@ void main() {
       );
 
       await resolver.testConnection();
+      client.close();
+    });
+  });
+
+  group('Instagram backend routing', () {
+    const settings = BackendSettings(
+      baseUrl: 'https://vidsave.example',
+      apiKey: 'secret',
+    );
+
+    test('client sends Instagram URLs and options to backend and polls', () async {
+      final requests = <http.Request>[];
+      final client = MockClient((request) async {
+        requests.add(request);
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        if (body['job'] == null) {
+          return http.Response(jsonEncode({'status': 'pending', 'job': 'ig'}), 200);
+        }
+        return http.Response(jsonEncode({
+          'status': 'ready',
+          'url': '/download?job=ig',
+          'filename': 'reel.mp4',
+        }), 200);
+      });
+      final dio = Dio();
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+        fail('Unexpected local request: ${options.uri}');
+      }));
+      final scraper = UniversalScraper(
+        dioClient: dio,
+        backendResolver: BackendMediaResolver(
+          settingsStore: _MemoryBackendSettingsStore(settings),
+          client: client,
+          delay: (_) async {},
+        ),
+      );
+      final resolver = ClientMediaResolver(scraper: scraper);
+      for (final url in [
+        'https://www.instagram.com/reel/abc/?igsh=123',
+        'https://instagr.am/p/abc/',
+        'https://instagram.com/reel/video.mp4',
+      ]) {
+        final media = await resolver.resolve(
+          Uri.parse(url),
+          DownloadKind.video,
+          height: 720,
+          startTime: 2,
+          endTime: 4,
+          audioEffect: 'normal',
+        );
+        expect(media.url.toString(), 'https://vidsave.example/download?job=ig');
+        expect(media.downloadHeaders, {'X-Api-Key': 'secret'});
+      }
+      expect(requests, hasLength(6));
+      for (final request in requests) {
+        expect(request.url.toString(), 'https://vidsave.example/api/resolve');
+        expect(request.headers['X-Api-Key'], 'secret');
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['height'], 720);
+        expect(body['start_time'], 2);
+        expect(body['end_time'], 4);
+        expect(body['audio_effect'], 'normal');
+      }
+      expect(jsonDecode(requests.first.body)['url'],
+          'https://www.instagram.com/reel/abc/?igsh=123');
+      resolver.dispose();
+      client.close();
+    });
+
+    test('Instagram photo uses authenticated analyze endpoint', () async {
+      final client = MockClient((request) async {
+        expect(request.url.path, '/api/analyze');
+        expect(request.headers['X-Api-Key'], 'secret');
+        expect(jsonDecode(request.body), {
+          'url': 'https://instagram.com/p/abc/',
+          'type': 'photo',
+        });
+        return http.Response(jsonEncode({
+          'status': 'success',
+          'download_url': '/download?job=photo',
+          'filename': 'photo.jpg',
+        }), 200);
+      });
+      final scraper = UniversalScraper(
+        backendResolver: BackendMediaResolver(
+          settingsStore: _MemoryBackendSettingsStore(settings),
+          client: client,
+        ),
+      );
+      final result = await scraper.extractInstagram(
+        Uri.parse('https://instagram.com/p/abc/'),
+        kind: DownloadKind.photo,
+      );
+      expect(result.url.toString(), 'https://vidsave.example/download?job=photo');
+      expect(result.downloadHeaders['X-Api-Key'], 'secret');
+      scraper.dispose();
+      client.close();
+    });
+
+    test('backend errors propagate without local Instagram requests', () async {
+      final client = MockClient((request) async => http.Response(jsonEncode({
+        'status': 'error',
+        'error': {'code': 'INSTAGRAM_LOGIN_REQUIRED', 'message': 'Sunucu erişemedi'},
+      }), 403, headers: {'content-type': 'application/json; charset=utf-8'}));
+      final dio = Dio();
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+        fail('Unexpected local request: ${options.uri}');
+      }));
+      final scraper = UniversalScraper(
+        dioClient: dio,
+        backendResolver: BackendMediaResolver(
+          settingsStore: _MemoryBackendSettingsStore(settings),
+          client: client,
+        ),
+      );
+      for (final operation in [
+        () => scraper.resolve(Uri.parse('https://instagram.com/p/abc/'), DownloadKind.video),
+        () => scraper.preview(Uri.parse('https://instagram.com/p/abc/'), DownloadKind.video),
+      ]) {
+        await expectLater(operation(), throwsA(isA<MediaResolverException>().having(
+          (e) => e.message, 'message', 'Sunucu erişemedi',
+        )));
+      }
+      scraper.dispose();
       client.close();
     });
   });

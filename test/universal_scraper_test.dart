@@ -324,26 +324,6 @@ void main() {
       expect(photo.url.toString(), 'https://i.pinimg.com/originals/cover.jpg');
     });
 
-    test('Instagram önce tüm video köprülerini dener, kapak görselini seçmez', () async {
-      final dio = Dio();
-      dio.interceptors.add(InterceptorsWrapper(onRequest: (opts, handler) {
-        final video = opts.uri.host == 'vxinstagram.com';
-        handler.resolve(Response(
-          requestOptions: opts,
-          statusCode: 200,
-          data: video
-              ? '<meta property="og:video" content="https://cdn.example/video.mp4">'
-              : '<meta property="og:image" content="https://cdn.example/cover.jpg">',
-        ));
-      }));
-      final scraper = UniversalScraper(dioClient: dio);
-      final source = Uri.parse('https://www.instagram.com/reel/TEST/');
-      final video = await scraper.extractInstagram(source);
-      expect(video.url.toString(), 'https://cdn.example/video.mp4');
-      final photo = await scraper.extractInstagram(source, kind: DownloadKind.photo);
-      expect(photo.url.toString(), 'https://cdn.example/cover.jpg');
-    });
-
     test('Facebook kapak görseli yalnızca fotoğraf isteğinde döner', () async {
       final dio = Dio();
       dio.interceptors.add(InterceptorsWrapper(onRequest: (opts, handler) {
@@ -618,50 +598,6 @@ void main() {
         result.url.toString(),
         'https://www.dailymotion.com/cdn/dm_video.mp4',
       );
-    });
-
-    test('Instagram reel köprü çözümleyici ile og:video ve doğrudan CDN mp4 adresini çözer', () async {
-      final dio = Dio();
-      dio.interceptors.add(
-        InterceptorsWrapper(
-          onRequest: (opts, handler) {
-            final uriStr = opts.uri.toString();
-            if (uriStr.contains('eeinstagram.com/reel/TEST_SHORTCODE') ||
-                uriStr.contains('vxinstagram.com/reel/TEST_SHORTCODE')) {
-              handler.resolve(
-                Response(
-                  requestOptions: opts,
-                  statusCode: 200,
-                  data: '''
-                  <!DOCTYPE html>
-                  <html>
-                  <head>
-                    <meta property="og:video" content="https://scontent.cdninstagram.com/o1/v/t2/test_reel.mp4" />
-                  </head>
-                  <body></body>
-                  </html>
-                  ''',
-                ),
-              );
-            } else {
-              handler.next(opts);
-            }
-          },
-        ),
-      );
-
-      final scraper = UniversalScraper(dioClient: dio);
-      final result = await scraper.extractInstagram(
-        Uri.parse('https://www.instagram.com/reel/TEST_SHORTCODE/'),
-      );
-
-      expect(
-        result.url.toString(),
-        'https://scontent.cdninstagram.com/o1/v/t2/test_reel.mp4',
-      );
-      expect(result.fileName.contains('TEST_SHORTCODE'), isTrue);
-      expect(result.fileName.endsWith('.mp4'), isTrue);
-      expect(result.downloadHeaders['Referer'], 'https://www.instagram.com/');
     });
 
     test(
@@ -982,64 +918,48 @@ void main() {
       RemoteConfigService.instance.clearOverrides();
     });
 
-    test('3 Aşamalı Güvenlik Kalkanı: HEAD yanıtında dosya boyutu 1 MB altı (<1024*1024) tespit edildiğinde yedek hat devreye girer', () async {
+    test('Küçük medya yanıtı yerel çözüm yerine yedek backend kullanır', () async {
       final dio = Dio();
       final scraper = UniversalScraper(dioClient: dio);
-
-      RemoteConfigService.instance.setOverride('backup_api_url', 'https://api.vidsave.fake/backend');
-
-      dio.interceptors.add(
-        InterceptorsWrapper(
-          onRequest: (opts, handler) {
-            final uri = opts.uri.toString();
-            if (opts.method == 'HEAD' && uri.contains('tiny_video.mp4')) {
-              // 50 KB sahte video / hata sayfası
-              handler.resolve(
-                Response(
-                  requestOptions: opts,
-                  statusCode: 200,
-                  headers: Headers.fromMap({
-                    'content-type': ['video/mp4'],
-                    'content-length': ['51200'], // 50 KB (< 1 MB)
-                  }),
-                ),
-              );
-            } else if (uri.contains('/api/resolve')) {
-              handler.resolve(
-                Response(
-                  requestOptions: opts,
-                  statusCode: 200,
-                  data: {
-                    'status': 'ok',
-                    'url': 'https://storage.vidsave.fake/videos/python_repaired_size.mp4',
-                    'title': 'Onarilmis Boyut Guvenli Video',
-                  },
-                ),
-              );
-            } else if (uri.contains('instagram.com')) {
-              handler.resolve(
-                Response(
-                  requestOptions: opts,
-                  statusCode: 200,
-                  data: '<html><meta property="og:video" content="https://instagram.com/cdn/tiny_video.mp4" /></html>',
-                ),
-              );
-            } else {
-              handler.next(opts);
-            }
-          },
-        ),
-      );
-
+      RemoteConfigService.instance.setOverride('backup_api_url', 'https://api.vidsave.fake');
+      addTearDown(() => RemoteConfigService.instance.clearOverrides());
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (opts, handler) {
+        if (opts.method == 'HEAD') {
+          handler.resolve(Response(
+            requestOptions: opts,
+            statusCode: 200,
+            headers: Headers.fromMap({
+              'content-type': ['video/mp4'],
+              'content-length': ['51200'],
+            }),
+          ));
+        } else if (opts.uri.path == '/api/resolve') {
+          handler.resolve(Response(
+            requestOptions: opts,
+            statusCode: 200,
+            data: {
+              'status': 'ok',
+              'url': 'https://storage.vidsave.fake/videos/repaired.mp4',
+              'title': 'Repaired',
+            },
+          ));
+        } else if (opts.uri.host == 'www.tiktok.com') {
+          handler.resolve(Response(
+            requestOptions: opts,
+            statusCode: 200,
+            data: '<html>"playAddr":"https://cdn.example/tiny.mp4"</html>',
+          ));
+        } else {
+          handler.reject(DioException(requestOptions: opts));
+        }
+      }));
       final result = await scraper.resolve(
-        Uri.parse('https://www.instagram.com/reel/tiny_reel/'),
+        Uri.parse('https://www.tiktok.com/@user/video/tiny'),
         DownloadKind.video,
       );
-
-      expect(result.url.toString(), 'https://storage.vidsave.fake/videos/python_repaired_size.mp4');
-      expect(result.fileName, contains('Onarilmis Boyut Guvenli Video'));
-
-      RemoteConfigService.instance.clearOverrides();
+      expect(result.url.toString(), 'https://storage.vidsave.fake/videos/repaired.mp4');
+      scraper.dispose();
     });
+
   });
 }

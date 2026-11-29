@@ -50,6 +50,10 @@ class BackendMediaResolver implements MediaResolver {
       );
     }
 
+    if (kind == DownloadKind.photo) {
+      return _resolvePhoto(baseUri, settings, rawInput);
+    }
+
     final stopwatch = Stopwatch()..start();
     var payload = await _resolveRequest(
       baseUri: baseUri,
@@ -334,6 +338,44 @@ class BackendMediaResolver implements MediaResolver {
     return payload;
   }
 
+  Future<ResolvedMedia> _resolvePhoto(
+    Uri baseUri,
+    BackendSettings settings,
+    String rawInput,
+  ) async {
+    final http.Response response;
+    try {
+      response = await _client.post(
+        baseUri.resolve('/api/analyze'),
+        headers: {
+          ..._headers(settings),
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({'url': rawInput, 'type': 'photo'}),
+      ).timeout(const Duration(seconds: 45));
+    } on TimeoutException {
+      throw const MediaResolverException(
+        'Sunucu yanıt vermedi (zaman aşımı). Backend sunucusunun çalıştığından emin olun.',
+      );
+    } on http.ClientException catch (error) {
+      throw MediaResolverException(
+        'Backend sunucusuna bağlanılamadı ($error). Lütfen Ayarlar sekmesini kontrol edin.',
+      );
+    }
+    final payload = _decodePayload(response.body);
+    if (response.statusCode < 200 || response.statusCode >= 300 ||
+        payload['status'] == 'error') {
+      throw MediaResolverException(
+        _errorMessage(payload) ??
+            'Backend isteği başarısız oldu (HTTP ${response.statusCode}).',
+      );
+    }
+    return _resolvedMedia({
+      ...payload,
+      'url': payload['download_url'] ?? payload['url'],
+    }, baseUri, settings);
+  }
+
   ResolvedMedia _resolvedMedia(
     Map<String, dynamic> payload,
     Uri baseUri,
@@ -392,6 +434,8 @@ class BackendMediaResolver implements MediaResolver {
     final error = payload['error'];
     if (error is String && error.isNotEmpty) return error;
     if (error is! Map) return null;
+    final message = error['message'];
+    if (message is String && message.isNotEmpty) return message;
     final code = error['code'];
     if (code is! String) return null;
     return switch (code) {

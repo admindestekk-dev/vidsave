@@ -563,6 +563,7 @@ class _DownloadFormatBottomSheetState extends State<DownloadFormatBottomSheet> {
 
     bool looksLikeDirectStream(String candidate) {
       final uri = Uri.tryParse(candidate);
+      if (uri != null && isInstagramUrl(uri)) return false;
       if (uri != null && isDirectMediaUrl(uri)) return true;
       final lower = candidate.toLowerCase();
       return lower.contains('.mp4') ||

@@ -4,22 +4,15 @@ A new Flutter project.
 
 ## Hybrid downloads
 
-The home download panel and platform tiles open Instagram, TikTok and Facebook
-links in the in-app browser instead of sending them to the backend. Sign in
-there if needed and open the requested post. A direct, trusted MP4 stream can
-be downloaded on the device; MP3 uses the same stream and converts it locally.
-For Instagram, the browser offers sign-in and return-to-video buttons; the
-account must still have permission to view the post.
-WebView cookies are used only for the matching media host and are not sent to
-the backend. Redirects of captured media requests are rejected.
-TikTok streams are read from the active WebView session when available, so
-the browser's own cache can be used without forwarding cookies to the server.
+Instagram links in the download and preview flows are sent to the configured
+backend. Configure `INSTAGRAM_COOKIES_TXT` on the server as described in
+[backend setup](backend/README.md); the account must have permission to view
+the post. Backend connection and access errors are reported to the user.
 
-Blob, segmented or protected streams and videos without an accessible direct
-MP4 may not be downloadable. The browser reports unsupported streams or
-download errors rather than falling back to the backend. Batch and external
-share downloads still use their existing paths. Other platforms retain the
-existing backend-first download flow.
+The in-app browser can also download trusted direct media from its own session.
+Its WebView cookies stay on the device and are not sent to the backend.
+Blob, segmented or protected streams may not be downloadable in the browser,
+and redirects of captured media requests are rejected.
 
 ## Backend and app setup
 
