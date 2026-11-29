@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -20,6 +21,7 @@ import 'package:vid_downloader_app/media_downloader.dart';
 import 'package:vid_downloader_app/more_screen.dart';
 import 'package:vid_downloader_app/music_player.dart';
 import 'package:vid_downloader_app/subscription_screen.dart';
+import 'package:vid_downloader_app/screens/onboarding_screen.dart';
 import 'package:vid_downloader_app/video_player_screen.dart';
 import 'package:vid_downloader_app/welcome_screen.dart';
 import 'package:vid_downloader_app/app_localizations.dart';
@@ -49,10 +51,123 @@ void main() {
       tester
           .widget<BottomNavigationBar>(find.byType(BottomNavigationBar))
           .currentIndex,
-      2,
+      1,
     );
     // Platform kareleri ve altlarındaki İNDİR butonları
     expect(find.text('İNDİR'), findsNWidgets(kDownloadPlatforms.length));
+
+    final tiktokTile = find.ancestor(
+      of: find.text('TT VİDEO İNDİR'),
+      matching: find.byType(PlatformButton),
+    );
+    final instagramTile = find.ancestor(
+      of: find.text('İG VİDEO İNDİR'),
+      matching: find.byType(PlatformButton),
+    );
+    expect(find.descendant(of: tiktokTile, matching: find.text('TT')), findsOneWidget);
+    expect(find.descendant(of: instagramTile, matching: find.text('İ')), findsOneWidget);
+  });
+
+  testWidgets('standalone platform logos still use their images', (tester) async {
+    final instagram = kDownloadPlatforms.firstWhere(
+      (platform) => platform.label == 'İG VİDEO İNDİR',
+    );
+    final tiktok = kDownloadPlatforms.firstWhere(
+      (platform) => platform.label == 'TT VİDEO İNDİR',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Row(
+          children: [
+            PlatformLogo(platform: instagram),
+            PlatformLogo(platform: tiktok),
+          ],
+        ),
+      ),
+    );
+    final images = tester.widgetList<Image>(find.byType(Image)).toList();
+    expect(images.map((image) => (image.image as AssetImage).assetName), [
+      instagram.assetPath,
+      tiktok.assetPath,
+    ]);
+  });
+
+  testWidgets('app bar guide returns to the current tab', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: VidSaveHomePage(
+          library: _TestMediaLibrary(),
+          backendSettingsStore: _EmptyBackendSettingsStore(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Kullanım rehberi'));
+    await tester.pumpAndSettle();
+    expect(find.byType(OnboardingScreen), findsOneWidget);
+    expect(find.text('Linki Kopyala'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('onboarding_skip_button')));
+    await tester.pumpAndSettle();
+    expect(find.byType(OnboardingScreen), findsNothing);
+    expect(find.byType(VidSaveHomePage), findsOneWidget);
+
+    await tester.tap(find.text('Ayarlar').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Kullanım rehberi'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 4; i++) {
+      await tester.tap(find.byKey(const Key('onboarding_action_button')));
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.byType(OnboardingScreen), findsNothing);
+    expect(find.byType(VidSaveHomePage), findsOneWidget);
+    expect(
+      tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar)).currentIndex,
+      3,
+    );
+  });
+
+  testWidgets('navigation order and ad label fit on a narrow phone', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: VidSaveHomePage(
+          library: _TestMediaLibrary(),
+          backendSettingsStore: _EmptyBackendSettingsStore(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final homeScaffold = tester.widget<Scaffold>(
+      find.descendant(
+        of: find.byType(VidSaveHomePage),
+        matching: find.byType(Scaffold),
+      ).first,
+    );
+    final navigation = homeScaffold.bottomNavigationBar!;
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(home: Scaffold(bottomNavigationBar: navigation)),
+    );
+    await tester.pumpAndSettle();
+
+    final bar = tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar));
+    expect(
+      bar.items.map((item) => item.label).toList(),
+      ['Reklamları Kapat', 'İndir', 'Toplu İndirme', 'Ayarlar'],
+    );
+    final adLabel = find.descendant(
+      of: find.byType(BottomNavigationBar),
+      matching: find.text('Reklamları Kapat'),
+    );
+    final paragraph = tester.renderObject<RenderParagraph>(adLabel);
+    expect(paragraph.getMaxIntrinsicWidth(double.infinity), lessThanOrEqualTo(paragraph.size.width));
   });
 
   testWidgets('clipboard prompt appears once per detected URL across restarts', (
@@ -157,7 +272,7 @@ void main() {
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(navBar().currentIndex, 2);
+    expect(navBar().currentIndex, 1);
     expect(
       navigatorCalls.where((c) => c.method == 'SystemNavigator.pop'),
       isEmpty,
@@ -213,6 +328,10 @@ void main() {
     await tester.tap(bulkTab);
     await tester.pumpAndSettle();
     expect(find.byType(BatchDownloadScreen), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('İNDİR'), findsNWidgets(kDownloadPlatforms.length));
 
     await tester.tap(moreTab);
     await tester.pumpAndSettle();

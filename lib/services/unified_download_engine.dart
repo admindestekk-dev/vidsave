@@ -182,7 +182,13 @@ class UnifiedDownloadEngine {
             url: targetUrl,
             type: normalizedType,
           );
+          if (!isPhoto && analyzeResult.isImage) {
+            throw const ApiException(
+              'Sunucu medya akışı yerine bir görsel döndürdü.',
+            );
+          }
         } catch (serverErr) {
+          analyzeResult = null;
           debugPrint(
             'UnifiedDownloadEngine: Sunucu analizi yapılamadı ($serverErr), cihaz içi lokal motora geçiliyor...',
           );
@@ -387,8 +393,7 @@ class UnifiedDownloadEngine {
 
           await ProServerRewardService.instance.consumeCredit();
 
-          // İlk indirme tamamlandıktan 2 saniye sonra In-App Review değerlendirme penceresini tetikle
-          unawaited(ReviewService.instance.requestReviewIfNeeded());
+          await ReviewService.instance.recordSuccessfulDownload();
 
           if (countForInterstitial) {
             await AdmobService.instance.recordSuccessfulOperation(
@@ -586,8 +591,7 @@ class UnifiedDownloadEngine {
 
       await ProServerRewardService.instance.consumeCredit();
 
-      // İlk indirme tamamlandıktan 2 saniye sonra In-App Review değerlendirme penceresini tetikle
-      unawaited(ReviewService.instance.requestReviewIfNeeded());
+      await ReviewService.instance.recordSuccessfulDownload();
 
       if (countForInterstitial) {
         await AdmobService.instance.recordSuccessfulOperation(

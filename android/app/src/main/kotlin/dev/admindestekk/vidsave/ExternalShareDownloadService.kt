@@ -96,6 +96,7 @@ class ExternalShareDownloadService : Service() {
 
     private fun installMethodChannels(backgroundEngine: FlutterEngine) {
         AdOperationCounter.register(applicationContext, backgroundEngine)
+        ReviewDownloadCounter.register(applicationContext, backgroundEngine)
         methodChannel = MethodChannel(
             backgroundEngine.dartExecutor.binaryMessenger,
             METHOD_CHANNEL,

@@ -302,6 +302,64 @@ void main() {
       },
     );
 
+    test('Pinterest görsel önizlemesini video veya ses olarak döndürmez', () async {
+      final dio = Dio();
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (opts, handler) {
+        handler.resolve(Response(
+          requestOptions: opts,
+          statusCode: 200,
+          data: '<meta property="og:image" content="https://i.pinimg.com/originals/cover.jpg">',
+        ));
+      }));
+      final scraper = UniversalScraper(dioClient: dio);
+      final source = Uri.parse('https://www.pinterest.com/pin/123/');
+
+      for (final kind in [DownloadKind.video, DownloadKind.audio]) {
+        await expectLater(
+          scraper.extractPinterest(source, kind: kind),
+          throwsA(isA<MediaResolverException>()),
+        );
+      }
+      final photo = await scraper.extractPinterest(source, kind: DownloadKind.photo);
+      expect(photo.url.toString(), 'https://i.pinimg.com/originals/cover.jpg');
+    });
+
+    test('Instagram önce tüm video köprülerini dener, kapak görselini seçmez', () async {
+      final dio = Dio();
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (opts, handler) {
+        final video = opts.uri.host == 'vxinstagram.com';
+        handler.resolve(Response(
+          requestOptions: opts,
+          statusCode: 200,
+          data: video
+              ? '<meta property="og:video" content="https://cdn.example/video.mp4">'
+              : '<meta property="og:image" content="https://cdn.example/cover.jpg">',
+        ));
+      }));
+      final scraper = UniversalScraper(dioClient: dio);
+      final source = Uri.parse('https://www.instagram.com/reel/TEST/');
+      final video = await scraper.extractInstagram(source);
+      expect(video.url.toString(), 'https://cdn.example/video.mp4');
+      final photo = await scraper.extractInstagram(source, kind: DownloadKind.photo);
+      expect(photo.url.toString(), 'https://cdn.example/cover.jpg');
+    });
+
+    test('Facebook kapak görseli yalnızca fotoğraf isteğinde döner', () async {
+      final dio = Dio();
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (opts, handler) {
+        handler.resolve(Response(
+          requestOptions: opts,
+          statusCode: 200,
+          data: '<meta property="og:image" content="https://cdn.example/cover.jpg">',
+        ));
+      }));
+      final scraper = UniversalScraper(dioClient: dio);
+      final source = Uri.parse('https://www.facebook.com/reel/123');
+      await expectLater(scraper.extractFacebook(source), throwsA(isA<MediaResolverException>()));
+      final photo = await scraper.extractFacebook(source, kind: DownloadKind.photo);
+      expect(photo.url.toString(), 'https://cdn.example/cover.jpg');
+    });
+
     test('Twitter HTML içindeki twimg video regexini çözer', () async {
       final dio = Dio();
       dio.interceptors.add(
@@ -755,6 +813,48 @@ void main() {
   });
 
   group('5. Firebase Remote Config & Dinamik Regex & Backend Fallback Testleri', () {
+    test('Görsel dönen video akışı ve yedek görsel reddedilir', () async {
+      final dio = Dio();
+      final scraper = UniversalScraper(dioClient: dio);
+      RemoteConfigService.instance.setOverride(
+        'backup_api_url',
+        'https://api.vidsave.fake/backend',
+      );
+      addTearDown(RemoteConfigService.instance.clearOverrides);
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (opts, handler) {
+        if (opts.method == 'HEAD') {
+          handler.resolve(Response(
+            requestOptions: opts,
+            statusCode: 200,
+            headers: Headers.fromMap({
+              'content-type': ['image/jpeg'],
+              'content-length': ['5242880'],
+            }),
+          ));
+        } else if (opts.uri.path == '/api/resolve') {
+          handler.resolve(Response(
+            requestOptions: opts,
+            statusCode: 200,
+            data: {'status': 'ok', 'url': 'https://cdn.example/cover.jpg'},
+          ));
+        } else {
+          handler.resolve(Response(
+            requestOptions: opts,
+            statusCode: 200,
+            data: '"browser_native_hd_url":"https://cdn.example/video.mp4"',
+          ));
+        }
+      }));
+
+      await expectLater(
+        scraper.resolve(
+          Uri.parse('https://www.facebook.com/reel/123'),
+          DownloadKind.video,
+        ),
+        throwsA(isA<MediaResolverException>()),
+      );
+    });
+
     test('RemoteConfigService varsayılan fallback değerleri eksiksiz tanımlıdır', () {
       final service = RemoteConfigService.instance;
       expect(service.tiktokRegex.isNotEmpty, isTrue);

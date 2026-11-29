@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:confetti/confetti.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -474,6 +475,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       backgroundColor: _darkBackground,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
+        foregroundColor: Colors.white,
+        systemOverlayStyle: SystemUiOverlayStyle.light.copyWith(
+          statusBarColor: Colors.transparent,
+        ),
         elevation: 0,
         title: Text(
           isTurkish ? 'VidSave Premium' : 'VidSave Premium',

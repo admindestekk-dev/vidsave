@@ -60,7 +60,7 @@ class ExternalAppDownloadOverlayService : Service() {
         const val EXTRA_MESSAGE = "download_message"
         const val LAST_DOWNLOADED_URL_KEY = "last_downloaded_url"
 
-        private const val NOTIFICATION_CHANNEL = "vidsave_external_overlay"
+        const val NOTIFICATION_CHANNEL = "vidsave_external_overlay"
         private const val NOTIFICATION_ID = 8431
         private const val POLL_INTERVAL_MS = 900L
 
@@ -93,6 +93,7 @@ class ExternalAppDownloadOverlayService : Service() {
     private var showingConfirmation = false
     private var foregroundPackage: String? = null
     private var downloadActive = false
+    private var foregroundStarted = false
     private var downloadProgress = 0
     private var downloadSpeed = ""
     private var downloadStatusMessage: String? = null
@@ -211,16 +212,27 @@ class ExternalAppDownloadOverlayService : Service() {
             return START_NOT_STICKY
         }
 
+        if (!ExternalAppOverlayPermissions.canDrawOverlays(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (!foregroundStarted) {
+            startForegroundCompat(NOTIFICATION_ID, buildNotification())
+            foregroundStarted = true
+            if (intent?.action == ACTION_DOWNLOAD_PROGRESS) {
+                downloadActive = true
+            }
+            handler.post(pollForegroundApp)
+        }
+
         when (intent?.action) {
             ACTION_DOWNLOAD_STARTED -> {
-                startForegroundCompat(NOTIFICATION_ID, buildNotification())
                 handler.removeCallbacks(clearDownloadStatus)
                 downloadActive = true
                 downloadProgress = 0
                 downloadSpeed = ""
                 downloadStatusMessage = null
-                handler.removeCallbacks(pollForegroundApp)
-                handler.post(pollForegroundApp)
                 refreshDownloadOverlay()
                 return START_STICKY
             }
@@ -246,14 +258,6 @@ class ExternalAppDownloadOverlayService : Service() {
             }
         }
 
-        if (!ExternalAppOverlayPermissions.canDrawOverlays(this)) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
-        startForegroundCompat(NOTIFICATION_ID, buildNotification())
-        handler.removeCallbacks(pollForegroundApp)
-        handler.post(pollForegroundApp)
         return START_STICKY
     }
 
@@ -893,6 +897,9 @@ class ExternalAppDownloadOverlayService : Service() {
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         }
         return builder
             .setSmallIcon(R.drawable.ic_notification_download)

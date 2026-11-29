@@ -703,6 +703,13 @@ class UniversalScraper {
         }
       }
 
+      // Görsel önizleme, video veya ses isteği için indirme hedefi değildir.
+      if (kind != DownloadKind.photo) {
+        throw const MediaResolverException(
+          'Pinterest video adresi bulunamadı.',
+        );
+      }
+
       // 2. Yüksek Çözünürlüklü Orijinal Görsel (Originals / 736x) Regex Kalıpları
       final imagePatterns = [
         RegExp(r'"url":\s*"(https://i\.pinimg\.com/originals/[^"]+)"'),
@@ -927,7 +934,10 @@ class UniversalScraper {
 
   /// E) INSTAGRAM: eeinstagram / vxinstagram yüksek hızlı CDN köprüleri
   /// ve CookieManager oturum çerezleri üzerinden videoları ve fotoğrafları çözer.
-  Future<ResolvedMedia> extractInstagram(Uri source) async {
+  Future<ResolvedMedia> extractInstagram(
+    Uri source, {
+    DownloadKind kind = DownloadKind.video,
+  }) async {
     try {
       final sourceStr = source.toString();
       final shortcodeMatch = RegExp(
@@ -1010,7 +1020,7 @@ class UniversalScraper {
                   r'''<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']''',
                 ).firstMatch(html);
 
-            if (imageMatch != null) {
+            if (kind == DownloadKind.photo && imageMatch != null) {
               var imageUrl = imageMatch.group(1)!;
               if (imageUrl.startsWith('/')) {
                 final bridgeUri = Uri.parse(bridgeUrl);
@@ -1074,7 +1084,7 @@ class UniversalScraper {
       // 3. Instagram Fotoğraf (og:image) Desteği
       final ogImage = RegExp(r'<meta\s+property="og:image"\s+content="([^"]+)"')
           .firstMatch(html);
-      if (ogImage != null) {
+      if (kind == DownloadKind.photo && ogImage != null) {
         final cleanUrl = evrenselTemizUrlShield(ogImage.group(1)!);
         return ResolvedMedia(
           url: Uri.parse(cleanUrl),
@@ -1097,7 +1107,10 @@ class UniversalScraper {
 
   /// F) FACEBOOK: CookieManager oturum çerezlerini (c_user, xs) isteğe
   /// ekleyerek HD veya SD video kaynaklarını ayıklar.
-  Future<ResolvedMedia> extractFacebook(Uri source) async {
+  Future<ResolvedMedia> extractFacebook(
+    Uri source, {
+    DownloadKind kind = DownloadKind.video,
+  }) async {
     try {
       final res = await _dio.get<String>(
         source.toString(),
@@ -1170,7 +1183,7 @@ class UniversalScraper {
       final ogImage = RegExp(
         r'<meta\s+property="og:image"\s+content="([^"]+)"',
       ).firstMatch(html);
-      if (ogImage != null) {
+      if (kind == DownloadKind.photo && ogImage != null) {
         final cleanUrl = evrenselTemizUrlShield(ogImage.group(1)!);
         return ResolvedMedia(
           url: Uri.parse(cleanUrl),
@@ -1886,6 +1899,10 @@ class UniversalScraper {
             media.fileName.toLowerCase().endsWith('.png') ||
             media.fileName.toLowerCase().endsWith('.webp') ||
             media.fileName.toLowerCase().endsWith('.gif');
+        if (contentType.startsWith('image/') && !isImageTarget) {
+          debugPrint('UniversalScraper: Medya bağlantısı görsel döndürdü: $contentType');
+          return false;
+        }
         final minAllowedBytes = (isAudioTarget || isImageTarget) ? 5 * 1024 : kMinValidMediaBytes;
 
         if (length != null && length > 0 && length < minAllowedBytes) {
@@ -1967,11 +1984,11 @@ class UniversalScraper {
       } else if (host.contains('tiktok.com') || host.contains('douyin.com')) {
         result = await extractTikTok(effectiveSource);
       } else if (host.contains('instagram.com') || host.contains('instagr.am')) {
-        result = await extractInstagram(effectiveSource);
+        result = await extractInstagram(effectiveSource, kind: kind);
       } else if (host.contains('facebook.com') ||
           host.contains('fb.watch') ||
           host.contains('fb.com')) {
-        result = await extractFacebook(effectiveSource);
+        result = await extractFacebook(effectiveSource, kind: kind);
       } else if (host.contains('pinterest.com') || host.contains('pin.it')) {
         result = await extractPinterest(effectiveSource, kind: kind);
       } else if (host.contains('twitter.com') ||
@@ -2069,6 +2086,19 @@ class UniversalScraper {
     // 4. Tüm motorlar başarısız olduysa kontrollü ve güvenli hata fırlat
     if (result == null) {
       throw DownloadExceptionHandler.mapToResolverException(primaryError, effectiveSource);
+    }
+
+    final imageExtension = RegExp(
+      r'\.(?:jpe?g|png|webp|gif|avif|bmp)$',
+      caseSensitive: false,
+    );
+    if (kind != DownloadKind.photo &&
+        ((result.mimeType?.toLowerCase().startsWith('image/') ?? false) ||
+            imageExtension.hasMatch(result.fileName) ||
+            imageExtension.hasMatch(result.url.path))) {
+      throw const MediaResolverException(
+        'Video veya ses yerine görsel bulundu. Medya akışı çözülemedi.',
+      );
     }
 
     // Nihai temizlik kalkanını çıktı URL'sine de uygula

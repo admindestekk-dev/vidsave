@@ -132,5 +132,9 @@ void main() {
       (await SharedPreferences.getInstance()).getInt('ad_successful_operations'),
       isNull,
     );
+    expect(
+      (await SharedPreferences.getInstance()).getInt('review_pending_downloads'),
+      isNull,
+    );
   });
 }

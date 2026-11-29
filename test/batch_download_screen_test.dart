@@ -6,7 +6,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vid_downloader_app/admob_service.dart';
 import 'package:vid_downloader_app/batch_download_screen.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
-import 'package:vid_downloader_app/services/review_service.dart';
 import 'package:vid_downloader_app/subscription_screen.dart';
 
 class _FakeResolver implements MediaResolver {
@@ -77,9 +76,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() async {
-    SharedPreferences.setMockInitialValues({
-      ReviewService.prefKeyHasRequestedReview: true,
-    });
+    SharedPreferences.setMockInitialValues({});
     AdmobService.instance.disableAdsForTesting = true;
   });
 
@@ -188,7 +185,6 @@ void main() {
       SharedPreferences.setMockInitialValues({
         SubscriptionScreen.prefKeyIsPremium: true,
         SubscriptionScreen.prefKeyPremiumUntil: '2099-12-31T23:59:59Z',
-        ReviewService.prefKeyHasRequestedReview: true,
       });
       final resolver = _FakeResolver();
       final downloader = _FakeDownloader();
@@ -216,6 +212,10 @@ void main() {
         (await SharedPreferences.getInstance()).getInt('ad_successful_operations'),
         1,
       );
+      expect(
+        (await SharedPreferences.getInstance()).getInt('review_pending_downloads'),
+        2,
+      );
     });
 
     testWidgets(
@@ -227,7 +227,6 @@ void main() {
         // Mock free user (isPremium = false)
         SharedPreferences.setMockInitialValues({
           SubscriptionScreen.prefKeyIsPremium: false,
-          ReviewService.prefKeyHasRequestedReview: true,
         });
 
         await tester.pumpWidget(
@@ -286,7 +285,6 @@ void main() {
         SharedPreferences.setMockInitialValues({
           SubscriptionScreen.prefKeyIsPremium: true,
           SubscriptionScreen.prefKeyPremiumUntil: '2099-12-31T23:59:59Z',
-          ReviewService.prefKeyHasRequestedReview: true,
         });
 
         await tester.pumpWidget(

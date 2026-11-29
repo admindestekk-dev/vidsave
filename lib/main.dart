@@ -41,6 +41,7 @@ import 'admob_banner_widget.dart';
 import 'admob_service.dart';
 import 'services/download_manager.dart';
 import 'services/micro_toast.dart';
+import 'services/review_service.dart';
 import 'services/unified_download_engine.dart';
 import 'firebase_notification_service.dart';
 import 'services/app_update_service.dart';
@@ -358,7 +359,7 @@ class VidSaveHomePage extends StatefulWidget {
 
 class _VidSaveHomePageState extends State<VidSaveHomePage>
     with WidgetsBindingObserver {
-  int _selectedIndex = 2;
+  int _selectedIndex = 1;
   bool _isCheckingClipboard = false;
   bool _isClipboardPromptShowing = false;
   final GlobalKey<InAppMediaBrowserScreenState> _browserKey =
@@ -382,11 +383,13 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    ReviewService.instance.initializeForeground();
     _requestMediaPermission();
     // Uygulama açılışında panoyu ve yeni güncellemeleri kontrol et
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkClipboard(checkOverlayRequest: true);
       _checkForAppUpdatesSilently();
+      unawaited(ReviewService.instance.requestPendingReview());
     });
     // Kullanıcı uygulama içindeyken (tarayıcıda veya başka sekmedeyken)
     // yeni bir bağlantıyı kopyaladığı an indirme penceresinin hemen açılabilmesi için
@@ -418,6 +421,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
     if (state == AppLifecycleState.resumed) {
       _checkClipboard(checkOverlayRequest: true);
       unawaited(AdmobService.instance.showAppOpenAdIfAvailable());
+      unawaited(ReviewService.instance.requestPendingReview());
     }
   }
 
@@ -660,7 +664,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
   }
 
   /// The tab the app starts on; the back button returns here before exiting.
-  static const int _homeIndex = 2;
+  static const int _homeIndex = 1;
 
   /// Handles the Android hardware/gesture back button.
   ///
@@ -695,7 +699,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
     final l10n = AppLocalizations.of(context);
 
     return Scaffold(
-      appBar: (_selectedIndex == 2 || _selectedIndex == 3)
+      appBar: (_selectedIndex == _homeIndex || _selectedIndex == 3)
           ? AppBar(
               backgroundColor: Colors.transparent,
               elevation: 0,
@@ -703,61 +707,21 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
               centerTitle: false,
               title: const VidSaveBrandTitle(),
               actions: [
-                ValueListenableBuilder<List<ActiveDownloadTask>>(
-                  valueListenable: DownloadManager.instance.activeTasksNotifier,
-                  builder: (context, activeTasks, _) {
-                    final hasActive = activeTasks.isNotEmpty;
-                    return IconButton(
-                      tooltip: hasActive ? 'Aktif İndirmeler (${activeTasks.length})' : 'İndirilenler',
-                      icon: Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          Icon(
-                            hasActive
-                                ? Icons.downloading_rounded
-                                : Icons.download_done_rounded,
-                            color: hasActive
-                                ? const Color(0xFFFF5436)
-                                : const Color(0xFF87949D),
-                            size: 24,
-                          ),
-                          if (hasActive)
-                            Positioned(
-                              top: -4,
-                              right: -6,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                  vertical: 1.5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFF5436),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: Theme.of(context).scaffoldBackgroundColor,
-                                    width: 1.5,
-                                  ),
-                                ),
-                                child: Text(
-                                  activeTasks.length.toString(),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w900,
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
+                IconButton(
+                  tooltip: l10n.text('usage_guide'),
+                  style: IconButton.styleFrom(
+                    foregroundColor: const Color(0xFFFF5436),
+                    backgroundColor: const Color(0x1AFF5436),
+                  ),
+                  icon: const Icon(Icons.menu_book_rounded),
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (guideContext) => OnboardingScreen(
+                          onCompleted: () => Navigator.of(guideContext).pop(),
+                        ),
                       ),
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute<void>(
-                            builder: (_) => const DownloadsScreen(),
-                          ),
-                        );
-                      },
                     );
                   },
                 ),
@@ -774,16 +738,16 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
             watchClipboard: false,
             onCloseTab: () => _onDestinationSelected(_homeIndex),
           ),
-          BatchDownloadScreen(
-            resolver: _mediaResolver,
-            downloader: _mediaDownloader,
-          ),
           _DownloadPage(
             resolver: _mediaResolver,
             downloader: _mediaDownloader,
             showPremiumBanner: widget.showPremiumBanner,
             musicPlayerFactory: widget.musicPlayerFactory,
             videoPlayerControllerFactory: widget.videoPlayerControllerFactory,
+          ),
+          BatchDownloadScreen(
+            resolver: _mediaResolver,
+            downloader: _mediaDownloader,
           ),
           MoreScreen(
             store: _backendSettingsStore,
@@ -794,36 +758,57 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
           ),
         ],
       ),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _selectedIndex,
-        onTap: _onBottomNavigationTap,
-        type: BottomNavigationBarType.fixed,
-        selectedItemColor: Theme.of(context).primaryColor,
-        unselectedItemColor: const Color(0xFF87949D),
-        selectedFontSize: 12,
-        unselectedFontSize: 12,
-        items: [
-          BottomNavigationBarItem(
-            icon: const Icon(Icons.block_outlined),
-            activeIcon: const Icon(Icons.block_rounded),
-            label: l10n.text('nav_disable_ads'),
-          ),
-          BottomNavigationBarItem(
-            icon: const Icon(Icons.layers_outlined),
-            activeIcon: const Icon(Icons.layers_rounded),
-            label: l10n.text('nav_bulk_download'),
-          ),
-          BottomNavigationBarItem(
-            icon: const Icon(Icons.download_outlined),
-            activeIcon: const Icon(Icons.download_rounded),
-            label: l10n.text('nav_download'),
-          ),
-          BottomNavigationBarItem(
-            icon: const Icon(Icons.grid_view_rounded),
-            activeIcon: const Icon(Icons.grid_view_rounded),
-            label: l10n.text('nav_more'),
-          ),
-        ],
+      bottomNavigationBar: LayoutBuilder(
+        builder: (context, constraints) {
+          final items = [
+            BottomNavigationBarItem(
+              icon: const Icon(Icons.block_outlined),
+              activeIcon: const Icon(Icons.block_rounded),
+              label: l10n.text('nav_disable_ads'),
+            ),
+            BottomNavigationBarItem(
+              icon: const Icon(Icons.download_outlined),
+              activeIcon: const Icon(Icons.download_rounded),
+              label: l10n.text('nav_download'),
+            ),
+            BottomNavigationBarItem(
+              icon: const Icon(Icons.layers_outlined),
+              activeIcon: const Icon(Icons.layers_rounded),
+              label: l10n.text('nav_bulk_download'),
+            ),
+            BottomNavigationBarItem(
+              icon: const Icon(Icons.grid_view_rounded),
+              activeIcon: const Icon(Icons.grid_view_rounded),
+              label: l10n.text('nav_more'),
+            ),
+          ];
+          var maxLabelWidth = 0.0;
+          for (final item in items) {
+            final painter = TextPainter(
+              text: TextSpan(
+                text: item.label,
+                style: DefaultTextStyle.of(context).style.copyWith(fontSize: 12),
+              ),
+              textDirection: Directionality.of(context),
+            )..layout();
+            if (painter.width > maxLabelWidth) maxLabelWidth = painter.width;
+            painter.dispose();
+          }
+          final fontSize = maxLabelWidth > 0
+              ? (12 * (constraints.maxWidth / items.length - 4) / maxLabelWidth)
+                    .clamp(1.0, 12.0)
+              : 12.0;
+          return BottomNavigationBar(
+            currentIndex: _selectedIndex,
+            onTap: _onBottomNavigationTap,
+            type: BottomNavigationBarType.fixed,
+            selectedItemColor: Theme.of(context).primaryColor,
+            unselectedItemColor: const Color(0xFF87949D),
+            selectedFontSize: fontSize,
+            unselectedFontSize: fontSize,
+            items: items,
+          );
+        },
       ),
     );
   }

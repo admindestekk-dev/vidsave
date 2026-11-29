@@ -1216,6 +1216,8 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
         ? 'İzin durumu kontrol ediliyor…'
         : !status.canDrawOverlays
         ? 'Kullanmak için “Diğer uygulamaların üzerinde göster” izni gerekir.'
+        : status.enabled && !status.notificationsEnabled
+        ? 'Bildirim kapalı; indirme bildirimi üst çubukta görünmeyebilir.'
         : 'VidSave düğmesi diğer uygulamaların üzerinde görünür.';
 
     return Container(
@@ -1243,6 +1245,19 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
             ),
             if (_externalOverlayLoading)
               const LinearProgressIndicator(minHeight: 2),
+            if (status != null && status.enabled && !status.notificationsEnabled)
+              TextButton(
+                onPressed: () async {
+                  try {
+                    await ExternalAppDownloadOverlay.openNotificationSettings();
+                  } catch (error) {
+                    if (!mounted) return;
+                    setState(() => _externalOverlayError =
+                        'Bildirim ayarları açılamadı: $error');
+                  }
+                },
+                child: const Text('Bildirim Ayarları'),
+              ),
             if (_externalOverlayError != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),

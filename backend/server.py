@@ -2652,7 +2652,7 @@ def _fallback_regex_scrape(url: str, kind: str) -> dict[str, Any] | None:
                                 }
                             img_match = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', b_html) or \
                                         re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']', b_html)
-                            if img_match:
+                            if kind in ("photo", "image") and img_match:
                                 img_url = img_match.group(1)
                                 if img_url.startswith("/"):
                                     parsed_b = urllib.parse.urlparse(b_url)
@@ -2783,6 +2783,9 @@ def _fallback_regex_scrape(url: str, kind: str) -> dict[str, Any] | None:
                         except Exception:
                             pass
 
+                if kind not in ("photo", "image"):
+                    return None
+
                 # Original / High-Res Image
                 img_patterns = [
                     r'"url":\s*"(https://i\.pinimg\.com/originals/[^"]+)"',
@@ -2839,6 +2842,7 @@ def api_analyze() -> Response | tuple[Response, int]:
 
     target_url = _unshorten_redirects(raw_url)
     is_audio = download_type in ("mp3", "audio")
+    is_photo = download_type in ("photo", "image", "picture", "foto")
     kind = "audio" if is_audio else "video"
 
     # For Vimeo: player.vimeo.com/video/<id> avoids web login wall entirely
@@ -2876,7 +2880,13 @@ def api_analyze() -> Response | tuple[Response, int]:
     thumbnail = info.get("thumbnail") if info else None
     ext = "mp3" if is_audio else (info.get("ext") if info else "mp4") or "mp4"
 
-    if info:
+    photo_fallback = _fallback_regex_scrape(target_url, "photo") if is_photo else None
+    if photo_fallback and photo_fallback.get("url"):
+        clean_download_url = photo_fallback["url"]
+        title = photo_fallback.get("title") or title
+        ext = photo_fallback.get("ext") or ext
+
+    if info and not clean_download_url:
         # Check direct formats
         direct_format = _pick_direct_format(info, kind)
         if direct_format and direct_format.get("url") and is_audio:
@@ -2964,11 +2974,17 @@ def api_analyze() -> Response | tuple[Response, int]:
 
     # 2. Fallback regex scraper if yt-dlp returned no stream URL
     if not clean_download_url and not is_audio:
-        fallback = _fallback_regex_scrape(target_url, kind)
+        fallback = _fallback_regex_scrape(target_url, "photo" if is_photo else kind)
         if fallback and fallback.get("url"):
             clean_download_url = fallback["url"]
             title = fallback.get("title") or title
             ext = fallback.get("ext") or ext
+
+    image_exts = {"jpg", "jpeg", "png", "webp", "gif", "avif", "bmp"}
+    if clean_download_url and not is_photo and ext.lower().lstrip(".") in image_exts:
+        logging.warning("Rejected image result for %s download: %s", kind, target_url)
+        clean_download_url = None
+        ext = "mp3" if is_audio else "mp4"
 
     # 3. Never hand a raw CDN link to the device: those links are signed for the
     # resolver's IP/headers and answer 403 everywhere else. Wrap the stream in a
@@ -3030,6 +3046,10 @@ def api_analyze() -> Response | tuple[Response, int]:
             logging.warning("Server fallback job failed: %s", job_err)
             if is_segmented_manifest:
                 clean_download_url = None
+
+    if clean_download_url and not is_photo and ext.lower().lstrip(".") in image_exts:
+        logging.warning("Rejected image result for %s download: %s", kind, target_url)
+        clean_download_url = None
 
     if not clean_download_url:
         return jsonify(

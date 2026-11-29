@@ -19,6 +19,7 @@ void main() {
             'canDrawOverlays': true,
             'hasUsageAccess': true,
             'enabled': true,
+            'notificationsEnabled': true,
           };
         });
 
@@ -27,10 +28,11 @@ void main() {
     expect(status.canDrawOverlays, isTrue);
     expect(status.hasUsageAccess, isTrue);
     expect(status.enabled, isTrue);
+    expect(status.notificationsEnabled, isTrue);
     expect(status.hasRequiredPermissions, isTrue);
   });
 
-  test('calls native permission, start, and stop methods', () async {
+  test('calls native permission, notification settings, start, and stop methods', () async {
     final methods = <String>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
@@ -39,10 +41,11 @@ void main() {
         });
 
     await ExternalAppDownloadOverlay.requestNextPermission();
+    await ExternalAppDownloadOverlay.openNotificationSettings();
     await ExternalAppDownloadOverlay.start();
     await ExternalAppDownloadOverlay.stop();
 
-    expect(methods, ['requestNextPermission', 'start', 'stop']);
+    expect(methods, ['requestNextPermission', 'openNotificationSettings', 'start', 'stop']);
   });
 
   test('sends background download progress to the native overlay', () async {

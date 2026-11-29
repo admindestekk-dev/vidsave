@@ -5,11 +5,13 @@ class ExternalAppDownloadOverlayStatus {
     required this.canDrawOverlays,
     required this.hasUsageAccess,
     required this.enabled,
+    required this.notificationsEnabled,
   });
 
   final bool canDrawOverlays;
   final bool hasUsageAccess;
   final bool enabled;
+  final bool notificationsEnabled;
 
   bool get hasRequiredPermissions => canDrawOverlays;
 
@@ -20,6 +22,7 @@ class ExternalAppDownloadOverlayStatus {
       canDrawOverlays: value['canDrawOverlays'] == true,
       hasUsageAccess: value['hasUsageAccess'] == true,
       enabled: value['enabled'] == true,
+      notificationsEnabled: value['notificationsEnabled'] == true,
     );
   }
 }
@@ -60,6 +63,10 @@ class ExternalAppDownloadOverlay {
 
   static Future<void> requestNextPermission() async {
     await _channel.invokeMethod<void>('requestNextPermission');
+  }
+
+  static Future<void> openNotificationSettings() async {
+    await _channel.invokeMethod<void>('openNotificationSettings');
   }
 
   static Future<void> start() async {

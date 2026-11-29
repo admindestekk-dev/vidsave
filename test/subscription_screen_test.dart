@@ -12,6 +12,7 @@ import 'package:vid_downloader_app/app_localizations.dart';
 import 'package:vid_downloader_app/auth_service.dart';
 import 'package:vid_downloader_app/backend_settings.dart';
 import 'package:vid_downloader_app/subscription_screen.dart';
+import 'package:vid_downloader_app/theme_service.dart';
 
 class _MemoryTokenStore implements AuthTokenStore {
   String? token;
@@ -147,6 +148,64 @@ void main() {
 
     expect(await SubscriptionScreen.readPremiumStatus(), isFalse);
   });
+
+  for (final dark in [false, true]) {
+    testWidgets(
+      'premium header is visible and below status bar in ${dark ? "dark" : "light"} theme',
+      (tester) async {
+        final purchase = _FakeInAppPurchase();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: dark ? ThemeService.darkTheme : ThemeService.lightTheme,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                padding: const EdgeInsets.only(top: 32),
+                viewPadding: const EdgeInsets.only(top: 32),
+              ),
+              child: child!,
+            ),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => SubscriptionScreen(inAppPurchase: purchase),
+                    ),
+                  ),
+                  child: const Text('Open premium'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open premium'));
+        await tester.pumpAndSettle();
+
+        final appBar = tester.widget<AppBar>(find.byType(AppBar));
+        expect(appBar.foregroundColor, Colors.white);
+        expect(
+          appBar.systemOverlayStyle?.statusBarIconBrightness,
+          Brightness.light,
+        );
+        expect(appBar.systemOverlayStyle?.statusBarBrightness, Brightness.dark);
+        final title = find.text('VidSave Premium');
+        final back = find.byType(BackButton);
+        expect(tester.getTopLeft(title).dy, greaterThanOrEqualTo(32));
+        expect(tester.getTopLeft(back).dy, greaterThanOrEqualTo(32));
+        final titleRichText = tester.widget<RichText>(
+          find.descendant(of: title, matching: find.byType(RichText)),
+        );
+        expect(titleRichText.text.style?.color, Colors.white);
+        final backIcon = find.descendant(of: back, matching: find.byType(Icon));
+        expect(IconTheme.of(tester.element(backIcon)).color, Colors.white);
+        await tester.tap(back);
+        await tester.pumpAndSettle();
+        expect(find.text('Open premium'), findsOneWidget);
+        await purchase.purchaseStreamController.close();
+      },
+    );
+  }
 
   testWidgets('SubscriptionScreen displays localized store pricing', (
     tester,

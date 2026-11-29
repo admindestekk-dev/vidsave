@@ -25,6 +25,7 @@ void main() {
   late bool canDrawOverlays;
   late bool hasUsageAccess;
   late bool enabled;
+  late bool notificationsEnabled;
   late List<String> methods;
 
   setUp(() {
@@ -32,6 +33,7 @@ void main() {
     canDrawOverlays = false;
     hasUsageAccess = false;
     enabled = false;
+    notificationsEnabled = true;
     methods = [];
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -43,6 +45,7 @@ void main() {
                 'canDrawOverlays': canDrawOverlays,
                 'hasUsageAccess': hasUsageAccess,
                 'enabled': enabled,
+                'notificationsEnabled': notificationsEnabled,
               };
             case 'start':
               enabled = true;
@@ -97,6 +100,40 @@ void main() {
       );
       expect(methods, contains('start'));
       expect(tester.widget<SwitchListTile>(switchFinder).value, isTrue);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('warns when overlay notifications are disabled and opens settings', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    canDrawOverlays = true;
+    enabled = true;
+    notificationsEnabled = false;
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MoreScreen(store: _FakeSettingsStore(), resolver: _FakeResolver()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final settings = find.text('Bildirim Ayarları');
+      await tester.ensureVisible(settings);
+      expect(find.textContaining('Bildirim kapalı'), findsOneWidget);
+      await tester.tap(settings);
+      await tester.pumpAndSettle();
+      expect(methods, contains('openNotificationSettings'));
+
+      notificationsEnabled = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.text('Bildirim Ayarları'), findsNothing);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       debugDefaultTargetPlatformOverride = null;

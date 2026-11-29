@@ -9,7 +9,6 @@ import 'package:vid_downloader_app/backend_settings.dart';
 import 'package:vid_downloader_app/bulk_download_screen.dart';
 import 'package:vid_downloader_app/bulk_download_service.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
-import 'package:vid_downloader_app/services/review_service.dart';
 
 class _FakeResolver implements MediaResolver {
   @override
@@ -69,9 +68,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {
-    SharedPreferences.setMockInitialValues({
-      ReviewService.prefKeyHasRequestedReview: true,
-    });
+    SharedPreferences.setMockInitialValues({});
   });
 
   group('BulkDownloadService.parseBulkUrls', () {
@@ -176,6 +173,10 @@ void main() {
       expect(
         (await SharedPreferences.getInstance()).getInt('ad_successful_operations'),
         1,
+      );
+      expect(
+        (await SharedPreferences.getInstance()).getInt('review_pending_downloads'),
+        2,
       );
     });
 

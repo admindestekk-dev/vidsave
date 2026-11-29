@@ -27,6 +27,20 @@ void main() {
   });
 
   group('ApiService Tests', () {
+    test('analyze sonucu uzantı, dosya adı ve URL üzerinden görseli tanır', () {
+      AnalyzeResult result(String ext, String filename, String url) => AnalyzeResult(
+        downloadUrl: url,
+        title: 'Test',
+        filename: filename,
+        type: 'video',
+        ext: ext,
+      );
+      expect(result('JPG', 'video.mp4', 'https://example.com/download').isImage, isTrue);
+      expect(result('mp4', 'cover.JPEG', 'https://example.com/download').isImage, isTrue);
+      expect(result('mp4', 'video.mp4', 'https://example.com/cover.webp?token=1').isImage, isTrue);
+      expect(result('mp4', 'video.mp4', 'https://example.com/video.mp4?thumbnail=cover.jpg').isImage, isFalse);
+    });
+
     const settingsStore = _SettingsStore(
       BackendSettings(baseUrl: 'http://127.0.0.1', apiKey: 'test-key'),
     );

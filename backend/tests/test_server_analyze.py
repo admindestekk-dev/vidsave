@@ -33,6 +33,61 @@ class AnalyzeEndpointTests(unittest.TestCase):
         self.assertEqual(res.status_code, 204)
         self.assertIn("Access-Control-Allow-Origin", res.headers)
 
+    def test_instagram_fallback_checks_later_bridges_for_video(self):
+        cover = '<meta property="og:image" content="https://cdn.example/cover.jpg">'
+        video = '<meta property="og:video" content="https://cdn.example/video.mp4">'
+
+        def get(url, **kwargs):
+            html = video if "vxinstagram.com" in url else cover
+            return MagicMock(status_code=200, text=html, headers={})
+
+        with patch.object(server.requests, "get", side_effect=get):
+            source = "https://instagram.com/reel/abc/"
+            self.assertEqual(server._fallback_regex_scrape(source, "video")["ext"], "mp4")
+            self.assertEqual(server._fallback_regex_scrape(source, "photo")["ext"], "jpg")
+
+    def test_pinterest_fallback_does_not_use_cover_as_video(self):
+        response = MagicMock(
+            status_code=200,
+            text='<meta property="og:image" content="https://i.pinimg.com/originals/cover.jpg">',
+        )
+        with patch.object(server.requests, "get", return_value=response):
+            source = "https://www.pinterest.com/pin/123/"
+            self.assertIsNone(server._fallback_regex_scrape(source, "video"))
+            self.assertEqual(server._fallback_regex_scrape(source, "photo")["ext"], "jpg")
+
+    @patch("server._direct_proxy_job", return_value="https://vidsave.test/download?job=photo")
+    @patch("server._run_json", return_value={})
+    @patch("server._unshorten_redirects", side_effect=lambda url: url)
+    def test_photo_analyze_requests_photo_fallback(self, _, __, proxy):
+        with patch.object(server, "_fallback_regex_scrape", return_value={
+            "url": "https://example.com/image.jpg", "title": "Photo", "ext": "jpg",
+        }) as fallback:
+            res = self.client.post("/api/analyze", json={
+                "url": "https://pinterest.com/pin/123/", "type": "photo",
+            })
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.get_json()["ext"], "jpg")
+        fallback.assert_called_once_with("https://pinterest.com/pin/123/", "photo")
+        self.assertEqual(proxy.call_args.kwargs["direct_url"], "https://example.com/image.jpg")
+
+    @patch("server._direct_proxy_job")
+    @patch("server.threading.Thread")
+    @patch("server._new_job")
+    @patch("server._run_json", return_value={})
+    @patch("server._unshorten_redirects", side_effect=lambda url: url)
+    def test_video_analyze_rejects_image_and_tries_job(self, _, __, new_job, thread, proxy):
+        new_job.return_value.status = "error"
+        with patch.object(server, "_fallback_regex_scrape", return_value={
+            "url": "https://example.com/cover.jpg", "ext": "jpg",
+        }):
+            res = self.client.post("/api/analyze", json={
+                "url": "https://example.com/post/123", "type": "video",
+            })
+        self.assertEqual(res.status_code, 422)
+        proxy.assert_not_called()
+        thread.assert_called_once()
+
     def test_missing_url_returns_400(self):
         res = self.client.post("/api/analyze", json={})
         self.assertEqual(res.status_code, 400)

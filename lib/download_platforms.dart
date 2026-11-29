@@ -17,6 +17,7 @@ class DownloadPlatform {
     this.isAudio = false,
     this.allowedDomains = const [],
     this.icon,
+    this.showLetterOnTile = false,
   });
 
   final String label;
@@ -25,6 +26,7 @@ class DownloadPlatform {
   final String letter;
   final List<Color> gradient;
   final dynamic icon;
+  final bool showLetterOnTile;
 
   /// When true the tile represents the standalone "MP3 İNDİR" shortcut: its
   /// download button resolves [DownloadKind.audio] so the resulting file lands
@@ -65,7 +67,8 @@ const List<DownloadPlatform> kDownloadPlatforms = [
     label: 'İG VİDEO İNDİR',
     hint: 'instagram.com veya instagr.am',
     assetPath: 'assets/logos/instagram.png',
-    letter: 'I',
+    letter: 'İ',
+    showLetterOnTile: true,
     gradient: [Color(0xFFF58529), Color(0xFFDD2A7B)],
     allowedDomains: ['instagram.com', 'instagr.am'],
   ),
@@ -73,7 +76,8 @@ const List<DownloadPlatform> kDownloadPlatforms = [
     label: 'TT VİDEO İNDİR',
     hint: 'tiktok.com',
     assetPath: 'assets/logos/tiktok.png',
-    letter: 't',
+    letter: 'TT',
+    showLetterOnTile: true,
     gradient: [Color(0xFF25F4EE), Color(0xFF010101)],
     allowedDomains: ['tiktok.com', 'douyin.com'],
   ),
@@ -154,9 +158,8 @@ const DownloadCategory kAudioCategory = DownloadCategory(
 /// A rounded square card holding a platform logo image, its label and its own
 /// download button.
 ///
-/// The logo lives in `assets/logos/`. If the file is missing (or fails to
-/// decode) we paint the brand colour plus the platform initial instead, so the
-/// grid never shows an empty box.
+/// The logo uses an asset or the configured letter badge. If an asset fails to
+/// decode, the letter badge is used instead.
 ///
 /// [onDownload] is the tile's own download action: every square downloads
 /// independently of the URL field and of the other squares.
@@ -221,7 +224,11 @@ class PlatformButton extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              PlatformLogo(platform: platform, size: 42),
+              PlatformLogo(
+                platform: platform,
+                size: 42,
+                showLetter: platform.showLetterOnTile,
+              ),
               const SizedBox(height: 8),
               Text(
                 platform.label,
@@ -404,18 +411,24 @@ class DownloadCategoryCard extends StatelessWidget {
   }
 }
 
-/// The square logo badge itself: image when available, brand-colour fallback
-/// with the platform initial when it is not.
+/// The square logo badge: an image or an explicitly selected letter badge,
+/// with the letter also used as a fallback for missing images.
 class PlatformLogo extends StatelessWidget {
-  const PlatformLogo({super.key, required this.platform, this.size = 44});
+  const PlatformLogo({
+    super.key,
+    required this.platform,
+    this.size = 44,
+    this.showLetter = false,
+  });
 
   final DownloadPlatform platform;
   final double size;
+  final bool showLetter;
 
   @override
   Widget build(BuildContext context) {
     final colors = platform.gradient;
-    if (platform.icon != null) {
+    if (!showLetter && platform.icon != null) {
       return Container(
         width: size,
         height: size,
@@ -478,6 +491,8 @@ class PlatformLogo extends StatelessWidget {
         ),
       ),
     );
+
+    if (showLetter) return fallback;
 
     return SizedBox(
       width: size,

@@ -34,6 +34,17 @@ class AnalyzeResult {
     this.headers,
   });
 
+  bool get isImage {
+    const imageExtensions = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'bmp'};
+    final urlPath = Uri.tryParse(downloadUrl)?.path ?? '';
+    return imageExtensions.contains(ext.toLowerCase().replaceFirst(RegExp(r'^\.'), '')) ||
+        [filename, urlPath].any((value) {
+          final match = RegExp(r'\.([a-z0-9]+)$', caseSensitive: false)
+              .firstMatch(value);
+          return match != null && imageExtensions.contains(match.group(1)!.toLowerCase());
+        });
+  }
+
   factory AnalyzeResult.fromJson(Map<String, dynamic> json) {
     final rawUrl =
         json['download_url']?.toString() ?? json['url']?.toString() ?? '';
