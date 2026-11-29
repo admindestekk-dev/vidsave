@@ -65,7 +65,19 @@ void main() {
       matching: find.byType(PlatformButton),
     );
     expect(find.descendant(of: tiktokTile, matching: find.text('TT')), findsOneWidget);
-    expect(find.descendant(of: instagramTile, matching: find.text('İ')), findsOneWidget);
+    expect(find.descendant(of: instagramTile, matching: find.text('İG')), findsOneWidget);
+
+    for (final (tile, letters) in [(tiktokTile, 'TT'), (instagramTile, 'İG')]) {
+      final logo = find.descendant(of: tile, matching: find.byType(PlatformLogo));
+      final image = find.descendant(of: logo, matching: find.byType(Image));
+      final text = find.descendant(of: logo, matching: find.text(letters));
+      expect(image, findsOneWidget);
+      expect(tester.getCenter(text), tester.getCenter(image));
+      final style = tester.widget<Text>(text).style!;
+      expect(style.color, Colors.white);
+      expect(style.fontWeight, FontWeight.bold);
+      expect(style.shadows, isNotEmpty);
+    }
   });
 
   testWidgets('standalone platform logos still use their images', (tester) async {

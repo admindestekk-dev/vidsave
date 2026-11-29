@@ -67,7 +67,7 @@ const List<DownloadPlatform> kDownloadPlatforms = [
     label: 'İG VİDEO İNDİR',
     hint: 'instagram.com veya instagr.am',
     assetPath: 'assets/logos/instagram.png',
-    letter: 'İ',
+    letter: 'İG',
     showLetterOnTile: true,
     gradient: [Color(0xFFF58529), Color(0xFFDD2A7B)],
     allowedDomains: ['instagram.com', 'instagr.am'],
@@ -411,8 +411,8 @@ class DownloadCategoryCard extends StatelessWidget {
   }
 }
 
-/// The square logo badge: an image or an explicitly selected letter badge,
-/// with the letter also used as a fallback for missing images.
+/// The square logo badge, optionally overlaid with a letter.
+/// The letter is also used as a fallback for missing images.
 class PlatformLogo extends StatelessWidget {
   const PlatformLogo({
     super.key,
@@ -481,7 +481,7 @@ class PlatformLogo extends StatelessWidget {
           ),
         ],
       ),
-      child: Text(
+      child: showLetter ? null : Text(
         platform.letter,
         style: TextStyle(
           fontSize: size * 0.5,
@@ -492,19 +492,44 @@ class PlatformLogo extends StatelessWidget {
       ),
     );
 
-    if (showLetter) return fallback;
-
+    final image = Image.asset(
+      platform.assetPath,
+      fit: BoxFit.cover,
+      filterQuality: FilterQuality.medium,
+      errorBuilder: (context, error, stackTrace) => fallback,
+    );
     return SizedBox(
       width: size,
       height: size,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(size * 0.28),
-        child: Image.asset(
-          platform.assetPath,
-          fit: BoxFit.cover,
-          filterQuality: FilterQuality.medium,
-          errorBuilder: (context, error, stackTrace) => fallback,
-        ),
+        child: showLetter
+            ? Stack(
+                fit: StackFit.expand,
+                alignment: Alignment.center,
+                children: [
+                  image,
+                  Center(
+                    child: Text(
+                      platform.letter,
+                      style: TextStyle(
+                        fontSize: size * 0.4,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                        height: 1,
+                        shadows: const [
+                          Shadow(
+                            color: Colors.black87,
+                            blurRadius: 4,
+                            offset: Offset(0, 1),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            : image,
       ),
     );
   }
