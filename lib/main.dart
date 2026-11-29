@@ -34,6 +34,7 @@ import 'auth_gate.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/in_app_media_browser_screen.dart';
 import 'remote_config_service.dart';
+import 'subscription_screen.dart';
 import 'welcome_screen.dart';
 import 'home_screen.dart';
 import 'admob_banner_widget.dart';
@@ -647,6 +648,17 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
     });
   }
 
+  void _onBottomNavigationTap(int index) {
+    if (index == 0) {
+      Navigator.push(
+        context,
+        MaterialPageRoute<void>(builder: (_) => const SubscriptionScreen()),
+      );
+      return;
+    }
+    _onDestinationSelected(index);
+  }
+
   /// The tab the app starts on; the back button returns here before exiting.
   static const int _homeIndex = 2;
 
@@ -784,7 +796,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
       ),
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _selectedIndex,
-        onTap: _onDestinationSelected,
+        onTap: _onBottomNavigationTap,
         type: BottomNavigationBarType.fixed,
         selectedItemColor: Theme.of(context).primaryColor,
         unselectedItemColor: const Color(0xFF87949D),
@@ -792,9 +804,9 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
         unselectedFontSize: 12,
         items: [
           BottomNavigationBarItem(
-            icon: const Icon(Icons.language_outlined),
-            activeIcon: const Icon(Icons.language_rounded),
-            label: l10n.text('nav_browser'),
+            icon: const Icon(Icons.block_outlined),
+            activeIcon: const Icon(Icons.block_rounded),
+            label: l10n.text('nav_disable_ads'),
           ),
           BottomNavigationBarItem(
             icon: const Icon(Icons.layers_outlined),

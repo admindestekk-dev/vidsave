@@ -19,7 +19,7 @@ import 'package:vid_downloader_app/main.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
 import 'package:vid_downloader_app/more_screen.dart';
 import 'package:vid_downloader_app/music_player.dart';
-import 'package:vid_downloader_app/screens/in_app_media_browser_screen.dart';
+import 'package:vid_downloader_app/subscription_screen.dart';
 import 'package:vid_downloader_app/video_player_screen.dart';
 import 'package:vid_downloader_app/welcome_screen.dart';
 import 'package:vid_downloader_app/app_localizations.dart';
@@ -146,15 +146,14 @@ void main() {
     BottomNavigationBar navBar() =>
         tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar));
 
-    final browserTab = find.descendant(
+    final disableAdsButton = find.descendant(
       of: find.byType(BottomNavigationBar),
-      matching: find.text('Tarayıcı'),
+      matching: find.text('Reklamları Kapat'),
     );
 
-    // From another tab, back should snap to İndir and NOT close the app.
-    await tester.tap(browserTab);
+    await tester.tap(disableAdsButton);
     await tester.pumpAndSettle();
-    expect(navBar().currentIndex, 0);
+    expect(find.byType(SubscriptionScreen), findsOneWidget);
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -164,7 +163,7 @@ void main() {
       isEmpty,
     );
 
-    // Already on İndir, back may now leave the app.
+    // Back from the home tab may now leave the app.
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(
@@ -186,9 +185,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final browserTab = find.descendant(
+    final disableAdsButton = find.descendant(
       of: find.byType(BottomNavigationBar),
-      matching: find.text('Tarayıcı'),
+      matching: find.text('Reklamları Kapat'),
     );
     final bulkTab = find.descendant(
       of: find.byType(BottomNavigationBar),
@@ -203,9 +202,13 @@ void main() {
       matching: find.text('İndir'),
     );
 
-    await tester.tap(browserTab);
+    await tester.tap(disableAdsButton);
     await tester.pumpAndSettle();
-    expect(find.byType(InAppMediaBrowserScreen), findsOneWidget);
+    expect(find.byType(SubscriptionScreen), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(SubscriptionScreen), findsNothing);
 
     await tester.tap(bulkTab);
     await tester.pumpAndSettle();
