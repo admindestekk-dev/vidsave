@@ -57,6 +57,7 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
 
   AuthService get _authService => widget.authService ?? AuthService.instance;
   late Future<bool> _hasStoredSession = _authService.hasStoredSession;
+  late Future<String?> _supportUserId = _loadSupportUserId();
   late Future<bool> _privacyOptionsRequired;
 
   /// Kaç kez başlığa dokunulduğunu sayar.
@@ -504,6 +505,7 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
                                       setState(() {
                                         _hasStoredSession =
                                             _authService.hasStoredSession;
+                                        _supportUserId = _loadSupportUserId();
                                       });
                                     },
                                   ),
@@ -514,6 +516,7 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
                                   setState(() {
                                     _hasStoredSession =
                                         _authService.hasStoredSession;
+                                    _supportUserId = _loadSupportUserId();
                                   });
                                 }
                               });
@@ -668,11 +671,14 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
                 ),
               ),
               const SizedBox(height: 10),
-              FutureBuilder<String>(
-                future: _getEffectiveUserId(),
+              FutureBuilder<String?>(
+                future: _supportUserId,
                 builder: (context, snapshot) {
-                  final userId = snapshot.data ?? '…';
-                  final isTr = LocaleService.currentLanguageCode == 'tr';
+                  final isLoading = snapshot.connectionState != ConnectionState.done;
+                  final userId = !isLoading && !snapshot.hasError
+                      ? snapshot.data
+                      : null;
+                  final isTr = context.l10n.locale.languageCode == 'tr';
 
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -700,7 +706,9 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
                           ),
                         ),
                         subtitle: Text(
-                          userId,
+                          isLoading
+                              ? context.tr('support_id_loading')
+                              : userId ?? context.tr('support_id_error'),
                           style: const TextStyle(
                             fontSize: 12,
                             fontFamily: 'monospace',
@@ -709,12 +717,22 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        trailing: const Icon(
-                          Icons.copy_rounded,
-                          size: 18,
-                          color: _accent,
-                        ),
-                        onTap: () => _copyUserIdToClipboard(userId, isTr),
+                        trailing: userId == null && !isLoading
+                            ? IconButton(
+                                tooltip: context.tr('support_id_retry'),
+                                icon: const Icon(Icons.refresh_rounded, color: _accent),
+                                onPressed: () => setState(() {
+                                  _supportUserId = _loadSupportUserId();
+                                }),
+                              )
+                            : const Icon(
+                                Icons.copy_rounded,
+                                size: 18,
+                                color: _accent,
+                              ),
+                        onTap: userId == null
+                            ? null
+                            : () => _copyUserIdToClipboard(userId, isTr),
                       ),
                       const Divider(),
 
@@ -749,7 +767,9 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
                           size: 16,
                           color: Colors.grey,
                         ),
-                        onTap: () => _launchSupportEmail(userId, isTr),
+                        onTap: isLoading
+                            ? null
+                            : () => _launchSupportEmail(userId, isTr),
                       ),
                     ],
                   );
@@ -1074,32 +1094,40 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
 
   static const String supportEmail = 'admindestekk@gmail.com';
 
+  Future<String?> _loadSupportUserId() async {
+    try {
+      return await _getEffectiveUserId();
+    } catch (error, stackTrace) {
+      debugPrint('Destek kodu alınamadı: $error\n$stackTrace');
+      return null;
+    }
+  }
+
   /// Kullanıcının benzersiz Destek Kodunu (User ID) dinamik olarak çeker
   Future<String> _getEffectiveUserId() async {
-    try {
-      final token = await _authService.hasStoredSession;
-      if (token) {
-        final userId = await _authService.storedUserId;
-        if (userId != null && userId.trim().isNotEmpty) {
-          return userId.trim();
-        }
+    if (await _authService.hasStoredSession) {
+      final userId = await _authService.storedUserId;
+      if (userId != null && userId.trim().isNotEmpty) {
+        return userId.trim();
       }
-    } catch (_) {}
+      throw StateError('Signed-in user ID is unavailable');
+    }
 
-    // Misafir veya ücretsiz modda cihaz kimliğine özel kimlik
-    try {
-      final guestId = await UserIdentityService.getOrCreateUserId();
-      if (guestId.isNotEmpty) {
-        return guestId;
-      }
-    } catch (_) {}
-
-    return 'Misafir Kullanıcı (Giriş Yapılmadı)';
+    return UserIdentityService.getOrCreateUserId();
   }
 
   /// Destek kodunu panoya kopyalar ve kullanıcıya SnackBar bildirimi gösterir
   Future<void> _copyUserIdToClipboard(String userId, bool isTurkish) async {
-    await Clipboard.setData(ClipboardData(text: userId));
+    try {
+      await Clipboard.setData(ClipboardData(text: userId));
+    } catch (error) {
+      debugPrint('Destek kodu kopyalanamadı: $error');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.tr('support_id_copy_error'))),
+      );
+      return;
+    }
     if (!mounted) return;
 
     ScaffoldMessenger.of(context).clearSnackBars();
@@ -1132,54 +1160,60 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
   }
 
   /// E-posta uygulamasını otomatik açarak [VidSave Destek - ID: UserID] konusuyla hazır mail taslağı oluşturur
-  Future<void> _launchSupportEmail(String userId, bool isTurkish) async {
-    final subject = '[VidSave Destek - ID: $userId]';
+  Future<void> _launchSupportEmail(String? userId, bool isTurkish) async {
+    final subject = userId == null
+        ? '[VidSave Destek]'
+        : '[VidSave Destek - ID: $userId]';
+    final idLine = userId == null
+        ? (isTurkish ? 'Destek kodu alınamadı.' : 'Support code unavailable.')
+        : (isTurkish ? 'Kullanıcı ID / Destek Kodu: $userId' : 'User ID / Support Code: $userId');
     final body = isTurkish
-        ? 'Merhaba VidSave Destek Ekibi,\n\nKullanıcı ID / Destek Kodu: $userId\n\nYaşadığım sorun / Geri bildirimim:\n'
-        : 'Hello VidSave Support Team,\n\nUser ID / Support Code: $userId\n\nIssue / Feedback:\n';
+        ? 'Merhaba VidSave Destek Ekibi,\n\n$idLine\n\nYaşadığım sorun / Geri bildirimim:\n'
+        : 'Hello VidSave Support Team,\n\n$idLine\n\nIssue / Feedback:\n';
 
     final emailLaunchUri = Uri(
       scheme: 'mailto',
       path: supportEmail,
-      queryParameters: {'subject': subject, 'body': body},
+      query: 'subject=${Uri.encodeComponent(subject)}&body=${Uri.encodeComponent(body)}',
     );
 
+    var launched = false;
     try {
-      final launched = await launchUrl(
+      launched = await launchUrl(
         emailLaunchUri,
         mode: LaunchMode.externalApplication,
       );
-      if (!launched) {
-        // Fallback: E-posta istemcisi bulunamazsa adresi panoya kopyala ve bildir
-        await Clipboard.setData(const ClipboardData(text: supportEmail));
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              isTurkish
-                  ? 'E-posta uygulaması açılamadı. $supportEmail adresi panoya kopyalandı.'
-                  : 'Could not open mail app. $supportEmail copied to clipboard.',
-            ),
-            backgroundColor: Colors.orange.shade800,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } catch (_) {
+    } catch (error) {
+      debugPrint('Destek e-postası açılamadı: $error');
+    }
+    if (launched) return;
+
+    try {
       await Clipboard.setData(const ClipboardData(text: supportEmail));
+    } catch (error) {
+      debugPrint('Destek e-postası kopyalanamadı: $error');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            isTurkish
-                ? '$supportEmail adresi panoya kopyalandı.'
-                : '$supportEmail copied to clipboard.',
-          ),
+          content: Text(context.tr('support_email_copy_error')),
           backgroundColor: Colors.orange.shade800,
           behavior: SnackBarBehavior.floating,
         ),
       );
+      return;
     }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          isTurkish
+              ? 'E-posta uygulaması açılamadı. $supportEmail adresi panoya kopyalandı.'
+              : 'Could not open mail app. $supportEmail copied to clipboard.',
+        ),
+        backgroundColor: Colors.orange.shade800,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   // =============================================================
