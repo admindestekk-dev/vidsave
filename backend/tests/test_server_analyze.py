@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 import os
+import json
 import subprocess
 import tempfile
 from pathlib import Path
@@ -11,6 +12,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import server
+import yt_dlp
 
 
 class AnalyzeEndpointTests(unittest.TestCase):
@@ -175,6 +177,85 @@ class AnalyzeEndpointTests(unittest.TestCase):
             self.assertEqual(info["id"], "reel123")
             for args in [*commands, search_args]:
                 self.assertEqual(args[args.index("--cookies") + 1], cookie_path)
+
+    def test_short_instagram_dash_video_uses_merge_path_without_size_or_duration_rejection(self):
+        source = "https://instagram.com/reel/abc/"
+        selector = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+        commands = []
+        with tempfile.TemporaryDirectory() as directory:
+            job = server.Job(id="short", kind="video", source=source)
+
+            def execute(cmd, **kwargs):
+                commands.append(cmd)
+                if "-o" in cmd:
+                    self.assertEqual(cmd[cmd.index("--merge-output-format") + 1], "mp4")
+                    (Path(directory) / "short.mp4").write_bytes(b"x" * (12 * 1024))
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
+                info = {
+                    "title": "Short reel", "duration": 5,
+                    "requested_formats": [
+                        {"url": "https://cdn.example/video", "vcodec": "avc1", "acodec": "none"},
+                        {"url": "https://cdn.example/audio", "vcodec": "none", "acodec": "aac"},
+                    ],
+                }
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(info), "")
+
+            with (
+                patch.object(server, "INSTAGRAM_COOKIE_FILE", "cookies.txt"),
+                patch.object(server, "WORK_DIR", directory),
+                patch.object(server, "FFMPEG_PATH", "ffmpeg"),
+                patch.object(server, "_execute_ytdlp", side_effect=execute),
+                patch.object(server, "_stream_types", return_value={"video", "audio"}),
+                patch.object(server, "_update_job_in_db"),
+            ):
+                server._work(job)
+                self.assertEqual(job.status, "ready")
+                self.assertEqual(job.duration, 5)
+                self.assertEqual(Path(job.filepath).stat().st_size, 12 * 1024)
+            self.assertEqual(len(commands), 2)
+            for cmd in commands:
+                self.assertEqual(cmd[cmd.index("-f") + 1], selector)
+
+    def test_instagram_selected_quality_and_audio_keep_their_constraints(self):
+        source = "https://instagram.com/reel/abc/"
+        selector = server._format_selector("video", 720, source_url=source)
+        self.assertTrue(selector.startswith(
+            "bestvideo[ext=mp4][height<=720]+bestaudio[ext=m4a]/"
+            "best[ext=mp4][height<=720]/best[height<=720]/"
+        ))
+        self.assertEqual(
+            server._format_selector("audio", source_url=source),
+            server._format_selector("audio"),
+        )
+
+    def test_instagram_selector_chooses_dash_or_progressive_fallback(self):
+        source = "https://instagram.com/reel/abc/"
+        video = {
+            "format_id": "video", "ext": "mp4", "vcodec": "avc1",
+            "acodec": "none", "height": 720, "url": "https://cdn.example/video",
+        }
+        audio = {
+            "format_id": "audio", "ext": "m4a", "vcodec": "none",
+            "acodec": "aac", "url": "https://cdn.example/audio",
+        }
+        progressive = {
+            "format_id": "progressive", "ext": "mp4", "vcodec": "avc1",
+            "acodec": "aac", "height": 720, "url": "https://cdn.example/file",
+        }
+        with yt_dlp.YoutubeDL({"quiet": True}) as ydl:
+            select = ydl.build_format_selector(
+                server._format_selector("video", source_url=source)
+            )
+            for formats, expected in (
+                ([video, audio, progressive], "video+audio"),
+                ([progressive], "progressive"),
+            ):
+                with self.subTest(expected=expected):
+                    result = list(select({
+                        "formats": formats, "incomplete_formats": False,
+                        "has_merged_format": False,
+                    }))
+                    self.assertEqual(result[0]["format_id"], expected)
 
     def test_instagram_ip_block_with_configured_cookies_returns_login_code(self):
         with (

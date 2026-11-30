@@ -1177,24 +1177,32 @@ def _info_payload(job: Job, info: dict[str, Any]) -> dict[str, Any]:
 # --- yt-dlp invocation -----------------------------------------------------
 
 
-def _format_selector(kind: str, height: int | None = None) -> str:
-    """Pick the best single file we can hand over as a *direct* URL.
+def _format_selector(
+    kind: str, height: int | None = None, *, source_url: str = ""
+) -> str:
+    """Choose formats for metadata extraction and downloads.
 
-    Preference order matters: we want a progressive (video+audio in one file)
-    stream first, because then the app can download straight from the CDN with
-    no server-side merge or ffmpeg. Falling back to merged streams means the
-    server must run ffmpeg, so we only do that when necessary.
+    Instagram video prefers separate MP4/M4A streams; other platforms prefer
+    a progressive stream to avoid a server-side merge where possible.
 
-    ``height`` is the resolution the user explicitly picked in the app. ``None``
-    means "best quality", which we cap at 1080p: most videos only offer separate
-    DASH streams, so an uncapped `best` would pull a 4K/8K file (hundreds of MB)
-    and merge it server-side, which looks like a hang to the app.
+    ``height`` is the resolution the user explicitly picked in the app.
+    For other platforms, the default is capped at 1080p to limit merge size.
     """
     if kind == "audio":
         # Audio-only first. Prefer m4a so a progressive single file is already
         # mp3-friendly; only fall back to merged video+audio when nothing else
         # exists (that path needs ffmpeg to extract the audio track).
         return "bestaudio[ext=m4a]/bestaudio/best"
+
+    if _is_instagram_url(source_url):
+        if height is None:
+            return "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+        cap = f"[height<={height}]"
+        return (
+            f"bestvideo[ext=mp4]{cap}+bestaudio[ext=m4a]/"
+            f"best[ext=mp4]{cap}/best{cap}/"
+            f"{_format_selector(kind, height)}"
+        )
 
     cap = f"[height<={height}]" if height else "[height<=1080]"
     # A picked 1080p falls back to *lower* resolutions when 1080p is missing;
@@ -1486,7 +1494,7 @@ def _run_json(
             allow_playlist_items=is_search, source_url=url, cookiefile=cookiefile
         ) + ["-J", "--no-download"]
         if not formats:
-            cmd += ["-f", _format_selector(kind, height)]
+            cmd += ["-f", _format_selector(kind, height, source_url=url)]
         cmd += ["--", url]
         proc = _execute_ytdlp(cmd, timeout=timeout)
     if proc.returncode != 0 or not proc.stdout.strip():
@@ -1842,7 +1850,7 @@ def _download_job_to_disk(job: Job, target_source: str | None = None) -> str:
             allow_playlist_items=_is_search_source(src),
             cookiefile=cookiefile,
             source_url=src,
-        ) + ["-f", _format_selector(job.kind, job.height)]
+        ) + ["-f", _format_selector(job.kind, job.height, source_url=src)]
         if job.kind == "audio":
             if FFMPEG_PATH:
                 q = f"{job.height}K" if (job.height and job.height in (128, 192, 256, 320)) else "0"

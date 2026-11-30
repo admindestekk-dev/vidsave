@@ -17,6 +17,10 @@ file. Restart the server after changing the environment variable. If the file
 cannot be created, startup fails. When no Instagram cookies are available or
 Instagram rejects access, the API reports `INSTAGRAM_LOGIN_REQUIRED`.
 Cookies can expire and access remains subject to Instagram's policies.
+Instagram video jobs prefer separate MP4 video and M4A audio streams and merge
+them into MP4 using ffmpeg, falling back to a single available format. Install
+ffmpeg on the server for downloads that require merging. The backend does not
+reject videos based on minimum file size or duration.
 Set `VIDSAVE_API_KEY` in the process environment or in the project-root `.env`
 file; `.env` values are loaded without overriding values already supplied by
 the hosting environment. Keep `.env` out of version control. Requests return
