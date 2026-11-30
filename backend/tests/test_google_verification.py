@@ -1,5 +1,3 @@
-import datetime
-import hashlib
 import json
 import os
 import sqlite3
@@ -8,7 +6,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import google_verification as google
@@ -52,13 +50,9 @@ class GoogleEndpointTests(unittest.TestCase):
         user = response.get_json()["user"]
         self.assertEqual((user["email"], user["name"], user["avatarUrl"]),
                          ("real@example.com", "Real", "https://example.com/real"))
-        with closing(sqlite3.connect(server.DB_PATH)) as conn:
-            conn.execute("INSERT INTO user_subscriptions (user_id, premium_until) VALUES (?, ?)",
-                         (user["id"], "2099-01-01T00:00:00+00:00"))
-            conn.commit()
         with patch.object(google, "verify_firebase_token", return_value=claims):
             again = self.client.post("/api/auth/google", headers=self.headers, json={"idToken": "x"})
-        self.assertFalse(again.get_json()["is_premium"])
+        self.assertNotIn("is_premium", again.get_json())
 
     def test_google_rejects_missing_invalid_and_unverified_identity(self):
         self.assertEqual(self.client.post("/api/auth/google", headers=self.headers,
@@ -94,59 +88,13 @@ class GoogleEndpointTests(unittest.TestCase):
         with closing(sqlite3.connect(server.DB_PATH)) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM auth_sessions").fetchone()[0], 0)
 
-    def test_purchase_ownership_replay_and_linked_token(self):
-        first, headers = self.register("first@example.com")
-        _, second_headers = self.register("second@example.com")
-        expiry = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=7)
-        with patch.object(google, "verify_play_purchase", return_value=(expiry, None)):
-            self.assertEqual(self.client.post("/api/auth/verify-purchase", headers=self.headers,
-                             json={"token": "receipt"}).status_code, 401)
-            for _ in range(2):
-                response = self.client.post("/api/auth/verify-purchase", headers=headers,
-                                            json={"token": "receipt"})
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.get_json()["premiumUntil"], expiry.isoformat())
-            conflict = self.client.post("/api/auth/verify-purchase", headers=second_headers,
-                                        json={"token": "receipt"})
-            self.assertEqual(conflict.status_code, 409)
-        with patch.object(google, "verify_play_purchase", return_value=(expiry, "receipt")):
-            conflict = self.client.post("/api/auth/verify-purchase", headers=second_headers,
-                                        json={"token": "replacement"})
-            self.assertEqual(conflict.status_code, 409)
-            self.assertEqual(self.client.post("/api/auth/verify-purchase", headers=headers,
-                             json={"token": "replacement"}).status_code, 200)
-        with patch.object(google, "verify_play_purchase", return_value=(expiry, None)):
-            self.assertEqual(self.client.post("/api/auth/verify-purchase", headers=headers,
-                             json={"token": "receipt"}).status_code, 409)
-        with closing(sqlite3.connect(server.DB_PATH)) as conn:
-            stored = conn.execute("SELECT premium_until, purchase_token, entitlement_source "
-                                  "FROM user_subscriptions WHERE user_id = ?", (first["user"]["id"],)).fetchone()
-            claims = conn.execute("SELECT token_hash FROM play_purchase_claims").fetchall()
-        self.assertEqual(stored, (expiry.isoformat(), None, "google_play"))
-        self.assertIn((hashlib.sha256(b"receipt").hexdigest(),), claims)
-        self.assertNotIn(("receipt",), claims)
-        with patch.object(google, "verify_play_purchase",
-                          side_effect=google.VerificationError("purchase.inactive", 400)):
-            self.assertEqual(self.client.post("/api/auth/verify-purchase", headers=headers,
-                             json={"token": "replacement"}).status_code, 400)
-        with closing(sqlite3.connect(server.DB_PATH)) as conn:
-            self.assertEqual(conn.execute("SELECT is_premium, premium_until FROM user_subscriptions "
-                                          "WHERE user_id = ?", (first["user"]["id"],)).fetchone(), (0, None))
-
-    def test_purchase_rejects_bad_input_and_surfaces_errors(self):
-        _, headers = self.register("first@example.com")
-        for data in ({}, {"purchaseId": "not-a-token"}):
-            self.assertEqual(self.client.post("/api/auth/verify-purchase",
-                             headers=headers, json=data).status_code, 400)
-        self.assertEqual(self.client.post("/api/auth/verify-purchase", headers=headers,
-                         json={"token": "x", "productId": "wrong"}).status_code, 400)
-        for code, status in (("purchase.invalid", 400), ("purchase.inactive", 400),
-                             ("google.config_unavailable", 503), ("google.upstream_unavailable", 502)):
-            with patch.object(google, "verify_play_purchase", side_effect=google.VerificationError(code, status)):
-                response = self.client.post("/api/auth/verify-purchase", headers=headers, json={"token": "secret-token"})
-                self.assertEqual(response.status_code, status)
-                self.assertEqual(response.get_json()["error"]["code"], code)
-                self.assertNotIn("secret-token", response.get_data(as_text=True))
+    def test_play_purchase_endpoint_is_not_registered(self):
+        response = self.client.post(
+            "/api/auth/verify-purchase",
+            headers=self.headers,
+            json={"token": "receipt"},
+        )
+        self.assertEqual(response.status_code, 405)
 class GoogleVerifierTests(unittest.TestCase):
     def test_firebase_verifier_classifies_invalid_and_upstream(self):
         from firebase_admin import auth
@@ -162,35 +110,3 @@ class GoogleVerifierTests(unittest.TestCase):
                     google.verify_firebase_token("fake")
                 self.assertEqual(caught.exception.code, expected)
 
-    def test_play_verifier_validates_paid_expiry_and_upstream_status(self):
-        info = {"type": "service_account", "project_id": "test", "client_email": "a",
-                "private_key": "fake", "token_uri": "https://example.com"}
-        expiry = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=10)
-        response = MagicMock(status_code=200)
-        session = MagicMock()
-        session.__enter__.return_value.get.return_value = response
-        with patch.dict(os.environ, {"GOOGLE_APPLICATION_CREDENTIALS_JSON": json.dumps(info)}), \
-             patch("google.oauth2.service_account.Credentials.from_service_account_info"), \
-             patch("google.auth.transport.requests.AuthorizedSession", return_value=session):
-            response.json.return_value = {"expiryTimeMillis": str(int(expiry.timestamp() * 1000)), "paymentState": 1}
-            actual, _ = google.verify_play_purchase("test-token")
-            self.assertAlmostEqual(actual.timestamp(), expiry.timestamp(), places=2)
-            url = session.__enter__.return_value.get.call_args.args[0]
-            self.assertIn(google.PACKAGE + "/purchases/subscriptions/" + google.PRODUCT, url)
-            for data in ({"expiryTimeMillis": "0", "paymentState": 1},
-                         {"expiryTimeMillis": str(int(expiry.timestamp() * 1000)), "paymentState": 0},
-                         {"expiryTimeMillis": str(int(expiry.timestamp() * 1000)), "paymentState": 1, "cancelReason": 3}):
-                response.json.return_value = data
-                with self.assertRaises(google.VerificationError) as caught:
-                    google.verify_play_purchase("test-token")
-                self.assertEqual(caught.exception.code, "purchase.inactive")
-            for status, code in ((404, "purchase.invalid"), (403, "google.config_unavailable"),
-                                 (500, "google.upstream_unavailable")):
-                response.status_code = status
-                with self.assertRaises(google.VerificationError) as caught:
-                    google.verify_play_purchase("test-token")
-                self.assertEqual(caught.exception.code, code)
-        with patch.dict(os.environ, {"GOOGLE_APPLICATION_CREDENTIALS_JSON": ""}):
-            with self.assertRaises(google.VerificationError) as caught:
-                google.verify_play_purchase("fake")
-            self.assertEqual(caught.exception.code, "google.config_unavailable")

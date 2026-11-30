@@ -10,7 +10,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vid_downloader_app/app_localizations.dart';
 import 'package:vid_downloader_app/auth_service.dart';
 import 'package:vid_downloader_app/backend_settings.dart';
-import 'package:vid_downloader_app/subscription_screen.dart';
 import 'package:vid_downloader_app/welcome_screen.dart';
 
 class _MemoryTokenStore implements AuthTokenStore {
@@ -139,7 +138,6 @@ void main() {
           jsonEncode({
             'status': 'ok',
             'token': 'google-session-jwt-token',
-            'is_premium': false,
             'user': {
               'id': '4bc45f62-2199-4fde-9695-899cc34766ca',
               'email': 'googleuser@example.com',
@@ -227,38 +225,4 @@ void main() {
     expect(prefs.getString(SecureAuthTokenStore.prefKeyUserEmail), isNull);
   });
 
-  test('Google login restores premium expiry returned by the backend', () async {
-    final tokenStore = _MemoryTokenStore();
-    final auth = AuthService(
-      settingsStore: _SettingsStore(),
-      tokenStore: tokenStore,
-      httpClient: MockClient(
-        (_) async => http.Response(
-          jsonEncode({
-            'status': 'ok',
-            'token': 'premium-session-token',
-            'is_premium': true,
-            'premium_until': '2099-11-18T12:00:00Z',
-            'user': {
-              'id': '4bc45f62-2199-4fde-9695-899cc34766ca',
-              'email': 'premiumuser@example.com',
-              'name': 'Premium User',
-              'avatarUrl': '',
-            },
-          }),
-          200,
-        ),
-      ),
-    );
-
-    await auth.loginWithGoogle(idToken: 'firebase-id-token');
-
-    expect(await SubscriptionScreen.readPremiumStatus(), isTrue);
-    expect(
-      (await SharedPreferences.getInstance()).getBool(
-        SubscriptionScreen.prefKeyIsPremium,
-      ),
-      isTrue,
-    );
-  });
 }

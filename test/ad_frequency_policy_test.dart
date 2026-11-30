@@ -3,7 +3,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vid_downloader_app/admob_service.dart';
 import 'package:vid_downloader_app/services/ad_frequency_policy.dart';
 import 'package:vid_downloader_app/services/unified_download_engine.dart';
-import 'package:vid_downloader_app/subscription_screen.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -107,16 +106,6 @@ void main() {
       ),
       3,
     );
-  });
-
-  test('active subscription is detected and clears when removed', () async {
-    SharedPreferences.setMockInitialValues({});
-    await SubscriptionScreen.savePremiumStatus(
-      DateTime.now().add(const Duration(days: 1)),
-    );
-    expect(await AdmobService.instance.hasActiveSubscription(), isTrue);
-    await SubscriptionScreen.clearPremiumStatus();
-    expect(await AdmobService.instance.hasActiveSubscription(), isFalse);
   });
 
   test('a rejected download does not increment the operation counter', () async {

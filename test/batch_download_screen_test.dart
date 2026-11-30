@@ -6,7 +6,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vid_downloader_app/admob_service.dart';
 import 'package:vid_downloader_app/batch_download_screen.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
-import 'package:vid_downloader_app/subscription_screen.dart';
 
 class _FakeResolver implements MediaResolver {
   final List<String> resolvedUrls = [];
@@ -178,14 +177,11 @@ void main() {
     );
   });
 
-  group('BatchDownloadScreen - Queue & Rewarded Ad Consent Flow', () {
+  group('BatchDownloadScreen - Unrestricted Queue Flow', () {
     testWidgets('a successful multi-file batch counts as one operation', (
       tester,
     ) async {
-      SharedPreferences.setMockInitialValues({
-        SubscriptionScreen.prefKeyIsPremium: true,
-        SubscriptionScreen.prefKeyPremiumUntil: '2099-12-31T23:59:59Z',
-      });
+      SharedPreferences.setMockInitialValues({});
       final resolver = _FakeResolver();
       final downloader = _FakeDownloader();
       await tester.pumpWidget(
@@ -219,73 +215,12 @@ void main() {
     });
 
     testWidgets(
-      'Free user gets AdMob Rewarded Consent Dialog before starting queue',
+      'all users can start a sequential batch without a reward dialog',
       (WidgetTester tester) async {
         final fakeResolver = _FakeResolver();
         final fakeDownloader = _FakeDownloader();
 
-        // Mock free user (isPremium = false)
-        SharedPreferences.setMockInitialValues({
-          SubscriptionScreen.prefKeyIsPremium: false,
-        });
-
-        await tester.pumpWidget(
-          MaterialApp(
-            home: BatchDownloadScreen(
-              resolver: fakeResolver,
-              downloader: fakeDownloader,
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        // Enter valid link
-        await tester.enterText(
-          find.byType(TextField).first,
-          'https://instagram.com/reel/abc',
-        );
-        await tester.pumpAndSettle();
-
-        // Tap start
-        await tester.tap(find.text('Toplu İndirmeyi Başlat (1 Link)'));
-        await tester.pumpAndSettle();
-
-        // Verify AdMob Rewarded Consent Dialog appears
-        expect(find.text('Ücretsiz İndirme Hakkı Kazan!'), findsOneWidget);
-        expect(find.text('Vazgeç'), findsOneWidget);
-        expect(find.text('Reklamı İzle ve Başlat'), findsOneWidget);
-
-        // Tap "Vazgeç" -> queue should NOT start
-        await tester.tap(find.text('Vazgeç'));
-        await tester.pumpAndSettle();
-
-        expect(fakeResolver.resolvedUrls, isEmpty);
-        expect(fakeDownloader.downloadedFiles, isEmpty);
-
-        // Tap start again and confirm
-        await tester.tap(find.text('Toplu İndirmeyi Başlat (1 Link)'));
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.text('Reklamı İzle ve Başlat'));
-        await _waitForCompletedDownloads(tester, 1);
-
-        expect(fakeResolver.resolvedUrls.length, 1);
-        expect(fakeDownloader.downloadedFiles.length, 1);
-        expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
-      },
-    );
-
-    testWidgets(
-      'Premium user directly bypasses AdMob dialog and executes sequential download',
-      (WidgetTester tester) async {
-        final fakeResolver = _FakeResolver();
-        final fakeDownloader = _FakeDownloader();
-
-        // Mock premium user (isPremium = true)
-        SharedPreferences.setMockInitialValues({
-          SubscriptionScreen.prefKeyIsPremium: true,
-          SubscriptionScreen.prefKeyPremiumUntil: '2099-12-31T23:59:59Z',
-        });
+        SharedPreferences.setMockInitialValues({});
 
         await tester.pumpWidget(
           MaterialApp(
@@ -316,7 +251,7 @@ void main() {
         await tester.tap(find.text('Toplu İndirmeyi Başlat (2 Link)'));
         await tester.pump();
 
-        // No consent dialog should be shown for premium user
+        // No consent dialog should block the batch.
         expect(find.text('Ücretsiz İndirme Hakkı Kazan!'), findsNothing);
 
         await _waitForCompletedDownloads(tester, 2);

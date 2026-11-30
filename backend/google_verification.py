@@ -1,12 +1,7 @@
-"""Server-side Firebase identity and Google Play purchase verification."""
+"""Server-side Firebase identity verification."""
 
-import datetime
 import json
 import os
-
-PACKAGE = "dev.admindestekk.vidsave"
-PRODUCT = "vidsave_premium_monthly"
-
 
 class VerificationError(Exception):
     def __init__(self, code, status):
@@ -61,48 +56,3 @@ def verify_firebase_token(token):
     return claims
 
 
-def verify_play_purchase(token):
-    from google.auth.transport.requests import AuthorizedSession
-    from google.oauth2 import service_account
-    from urllib.parse import quote
-
-    info = _service_account()
-    try:
-        credentials = service_account.Credentials.from_service_account_info(
-            info, scopes=["https://www.googleapis.com/auth/androidpublisher"]
-        )
-    except Exception:
-        raise VerificationError("google.config_unavailable", 503) from None
-    url = (
-        "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/"
-        + PACKAGE + "/purchases/subscriptions/" + PRODUCT + "/tokens/"
-        + quote(token, safe="")
-    )
-    try:
-        with AuthorizedSession(credentials) as session:
-            response = session.get(url, timeout=15)
-    except Exception:
-        raise VerificationError("google.upstream_unavailable", 502) from None
-    if response.status_code in (400, 404, 410):
-        raise VerificationError("purchase.invalid", 400)
-    if response.status_code in (401, 403):
-        raise VerificationError("google.config_unavailable", 503)
-    if response.status_code != 200:
-        raise VerificationError("google.upstream_unavailable", 502)
-    try:
-        data = response.json()
-        expiry = datetime.datetime.fromtimestamp(
-            int(data["expiryTimeMillis"]) / 1000, datetime.timezone.utc
-        )
-        if (type(data.get("paymentState")) is not int or data["paymentState"] not in (1, 2)
-                or data.get("cancelReason") == 3
-                or expiry <= datetime.datetime.now(datetime.timezone.utc)):
-            raise VerificationError("purchase.inactive", 400)
-        linked = data.get("linkedPurchaseToken")
-        if linked is not None and (not isinstance(linked, str) or not linked):
-            raise ValueError()
-    except VerificationError:
-        raise
-    except (ValueError, TypeError, KeyError, AttributeError, OverflowError, OSError):
-        raise VerificationError("google.upstream_invalid", 502) from None
-    return expiry, linked

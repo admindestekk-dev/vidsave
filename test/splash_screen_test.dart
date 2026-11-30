@@ -14,7 +14,7 @@ void main() {
 
     // The first frame renders before the fade/scale animation settles.
     expect(find.text('VidSave'), findsOneWidget);
-    expect(find.text('PREMIUM VIDEO & MP3 DOWNLOADER'), findsOneWidget);
+    expect(find.text('VIDEO & MP3 DOWNLOADER'), findsOneWidget);
     expect(find.byIcon(Icons.file_download_outlined), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 

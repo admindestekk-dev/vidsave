@@ -9,7 +9,6 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'backend_settings.dart';
-import 'subscription_screen.dart';
 import 'user_identity_service.dart';
 
 class AuthUser {
@@ -203,18 +202,6 @@ class AuthService {
     await _tokenStore.saveToken(token);
     await _tokenStore.saveUserId(user.id);
 
-    final premiumUntilValue = data['premiumUntil'] ?? data['premium_until'];
-    final premiumUntil = premiumUntilValue is String
-        ? DateTime.tryParse(premiumUntilValue)
-        : null;
-    if (data['is_premium'] == true &&
-        premiumUntil != null &&
-        premiumUntil.isAfter(DateTime.now())) {
-      await SubscriptionScreen.savePremiumStatus(premiumUntil);
-    } else {
-      await SubscriptionScreen.clearPremiumStatus();
-    }
-
     final prefs = await SharedPreferences.getInstance();
     await _saveProfileValue(
       prefs,
@@ -267,7 +254,6 @@ class AuthService {
     final user = AuthUser.fromJson(userJson);
     await _tokenStore.saveToken(token);
     await _tokenStore.saveUserId(user.id);
-    await SubscriptionScreen.clearPremiumStatus();
     return user;
   }
 
@@ -288,7 +274,6 @@ class AuthService {
         if (error is Map<String, dynamic> &&
             error['code'] == 'auth.session_invalid') {
           await _tokenStore.clearToken();
-          await SubscriptionScreen.clearPremiumStatus();
           return null;
         }
       } on FormatException {
@@ -341,7 +326,6 @@ class AuthService {
       // Always clear the local session so the user can leave the account.
     } finally {
       await _tokenStore.clearToken();
-      await SubscriptionScreen.clearPremiumStatus();
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(SecureAuthTokenStore.prefKeyUserName);
       await prefs.remove(SecureAuthTokenStore.prefKeyUserEmail);
@@ -373,12 +357,10 @@ class AuthService {
     } on AuthException catch (error) {
       if (error.code == 'auth.session_invalid') {
         await _tokenStore.clearToken();
-        await SubscriptionScreen.clearPremiumStatus();
       }
       rethrow;
     }
     await _tokenStore.clearToken();
-    await SubscriptionScreen.clearPremiumStatus();
   }
 
   Future<http.Response> _send(

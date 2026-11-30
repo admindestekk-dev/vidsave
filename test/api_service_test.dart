@@ -9,7 +9,6 @@ import 'package:vid_downloader_app/backend_settings.dart';
 import 'package:vid_downloader_app/home_screen.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
 import 'package:vid_downloader_app/services/unified_download_engine.dart';
-import 'package:vid_downloader_app/subscription_screen.dart';
 
 class _SettingsStore implements BackendSettingsStore {
   const _SettingsStore(this.settings);
@@ -370,10 +369,7 @@ void main() {
     testWidgets('Video İndir sends the Instagram link to the configured backend', (
       tester,
     ) async {
-      SharedPreferences.setMockInitialValues({
-        SubscriptionScreen.prefKeyIsPremium: true,
-        SubscriptionScreen.prefKeyPremiumUntil: '2099-12-31T23:59:59Z',
-      });
+      SharedPreferences.setMockInitialValues({});
       final previous = ApiService.instance;
       final requests = <RequestOptions>[];
       final dio = Dio();

@@ -320,7 +320,7 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
           title: '2. Toplanan Veriler ve Giriş Seçenekleri',
           content:
               '• Misafir Modu (Ücretsiz): VidSave, Google Play Login Wall kuralına tam uyumludur. Kullanıcılar hesap oluşturmadan uygulamayı "Giriş Yapmadan Ücretsiz Devam Et" seçeneğiyle doğrudan kullanabilir.\n\n'
-              '• Google ile Giriş (İsteğe Bağlı): Kullanıcı isteğe bağlı olarak Google ile giriş yaptığında yalnızca temel profil bilgileri (Ad-Soyad, E-posta adresi, Profil Fotoğrafı) alınır. Bu bilgiler sadece kullanıcı profilini göstermek ve Aylık 9,99 TL Premium aboneliğini cihazlar arası senkronize etmek için kullanılır.',
+              '• Google ile Giriş (İsteğe Bağlı): Kullanıcı isteğe bağlı olarak Google ile giriş yaptığında yalnızca temel profil bilgileri (Ad-Soyad, E-posta adresi, Profil Fotoğrafı) alınır. Bu bilgiler yalnızca kullanıcı profilini göstermek için kullanılır.',
         ),
         _buildPolicyCard(
           cardBg: cardBg,
@@ -356,19 +356,10 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
           isDark: isDark,
           icon: Icons.ad_units_rounded,
           iconColor: const Color(0xFF8B5CF6),
-          title: '5. Google AdMob Reklamları & Premium Filtresi',
+          title: '5. Reklamlar ve Üçüncü Taraf Hizmetleri',
           content:
-              '• Ücretsiz / Misafir Kullanıcılar: Hizmetin sürdürülebilirliği için Google AdMob ödüllü video reklamları (Rewarded Ads) gösterilebilir. Reklam sunumu ve sahtecilik önleme amacıyla Google Play Hizmetleri tarafından anonim reklam kimliği (AAID) işlenebilir.\n\n'
-              '• Premium Aboneler: Aylık abonelik satın alan kullanıcılar için AdMob reklam motoru kod mimarisinde tamamen bypass edilir (atlanır). Sıfır reklam deneyimi sunulur ve reklam verisi işlenmez.',
-        ),
-        _buildPolicyCard(
-          cardBg: cardBg,
-          borderColor: borderColor,
-          isDark: isDark,
-          icon: Icons.credit_card_rounded,
-          iconColor: const Color(0xFFEC4899),
-          title: '6. Google Play Faturalandırma & Abonelikler',
-          content: 'Premium abonelik işlemleri doğrudan resmi Google Play Billing (Google Play Faturalandırma Sistemi) üzerinden yürütülür. Kredi kartı veya finansal bilgileriniz geliştirici tarafından asla görülmez ve kaydedilmez.',
+              'VidSave uygulama içindeki reklamları gösterirken Google AdMob kullanabilir. Reklam sunumu ve sahtecilik önleme amacıyla Google Play Hizmetleri tarafından anonim reklam kimliği (AAID) işlenebilir.\n\n'
+              'Uygulamada ücretli abonelik veya uygulama içi satın alma sistemi bulunmaz; VidSave ödeme veya faturalandırma bilgisi toplamaz.',
         ),
         _buildPolicyCard(
           cardBg: cardBg,
@@ -376,11 +367,11 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
           isDark: isDark,
           icon: Icons.delete_forever_rounded,
           iconColor: Colors.redAccent,
-          title: '7. Hesap ve Veri Silme Hakkı (Google Play Zorunluluğu)',
+          title: '6. Hesap ve Veri Silme Hakkı (Google Play Zorunluluğu)',
           content:
               'Google Play Store Hesap Silme Gereksinimi\'ne (Account Deletion Requirement) tam uyumluyuz:\n\n'
               'Kullanıcı Ayarlar veya Profil sayfasındaki "Hesabımı Sil" butonuna dokunduğu anda;\n'
-              '• Google profil bilgileri, abonelik kayıtları, indirme geçmişi ve oturum token\'ları sunucu ve yerel veritabanından kalıcı olarak silinir.\n'
+              '• Google profil bilgileri, indirme geçmişi ve oturum token\'ları sunucu ve yerel veritabanından kalıcı olarak silinir.\n'
               '• Dileyen kullanıcılar admindestekk@gmail.com adresine yazarak da anında veri silme talebinde bulunabilir.',
         ),
         _buildPolicyCard(
@@ -389,7 +380,7 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
           isDark: isDark,
           icon: Icons.child_care_rounded,
           iconColor: const Color(0xFF06B6D4),
-          title: '8. Çocukların Gizliliği (COPPA)',
+          title: '7. Çocukların Gizliliği (COPPA)',
           content: 'VidSave, 13 yaşın (veya bulunulan ülkedeki yasal yaş sınırının) altındaki çocuklara yönelik değildir ve bilerek çocuklardan kişisel veri toplamaz.',
         ),
         _buildPolicyCard(
@@ -398,7 +389,7 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
           isDark: isDark,
           icon: Icons.gavel_rounded,
           iconColor: const Color(0xFF64748B),
-          title: '9. Telif Hakları, YouTube Kısıtlaması ve Sorumluluk Reddi',
+          title: '8. Telif Hakları, YouTube Kısıtlaması ve Sorumluluk Reddi',
           content:
               '• Google Play Store ve YouTube Kısıtlaması: Google Play Store Hizmet Şartları ve telif hakları politikaları gereği, YouTube platformuna ait videoların ve ses içeriklerinin indirilmesi yasal olarak kesinlikle kısıtlanmıştır ve yasaktır. VidSave; YouTube indirmelerini teknik ve yasal olarak engeller, hiçbir YouTube indirme talebini işleme almaz. VidSave; Instagram, TikTok ve Facebook platformlarında yasal sınırlar dahilinde kesintisiz hizmet sunmaktadır.\n\n'
               '• Adil Kullanım ve Telif Hakları: VidSave, telif hakkı ile korunan içeriklerin izinsiz indirilmesini veya çoğaltılmasını teşvik etmez. Uygulama yalnızca kişisel arşivleme, açık lisanslı içerikler ve adil kullanım (Fair Use) amacıyla tasarlanmıştır. İndirilen içeriklerin ilgili platformların hizmet şartlarına ve telif haklarına uygunluğundan tamamen kullanıcı sorumludur.',
@@ -430,7 +421,7 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
         title: '2. Collected Data & Sign-In Options',
         content:
             '• Guest Mode (Free): VidSave strictly complies with the Google Play Login Wall policy. You may freely use the entire app without creating an account via "Continue as Guest".\n\n'
-            '• Google Sign-In (Optional): If you choose to sign in with Google, only standard profile details (Name, Email, Profile Picture URL) are collected. These are solely used to display your account profile and verify your Monthly Premium subscription across devices.',
+            '• Google Sign-In (Optional): If you choose to sign in with Google, only standard profile details (Name, Email, Profile Picture URL) are collected. These are used only to display your account profile.',
       ),
       _buildPolicyCard(
         cardBg: cardBg,
@@ -466,19 +457,10 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
         isDark: isDark,
         icon: Icons.ad_units_rounded,
         iconColor: const Color(0xFF8B5CF6),
-        title: '5. Google AdMob & Premium Ad-Free Filter',
+        title: '5. Advertising and Third-Party Services',
         content:
-            '• Free & Guest Users: To keep the service accessible, Google AdMob rewarded video ads may be displayed prior to downloads. Google Play Services may process anonymous Advertising IDs (AAID) for fraud prevention.\n\n'
-            '• Premium Subscribers: Users with an active subscription have AdMob calls completely bypassed at the architectural level. Zero ads are shown, and no advertising telemetry is gathered.',
-      ),
-      _buildPolicyCard(
-        cardBg: cardBg,
-        borderColor: borderColor,
-        isDark: isDark,
-        icon: Icons.credit_card_rounded,
-        iconColor: const Color(0xFFEC4899),
-        title: '6. Google Play Billing & Subscriptions',
-        content: 'All in-app purchases are securely handled through the official Google Play Billing system. No credit card or financial information is ever processed or stored by the developer.',
+            'VidSave may use Google AdMob to display advertisements in the app. Google Play Services may process anonymous Advertising IDs (AAID) for ad delivery and fraud prevention.\n\n'
+            'The app does not offer paid subscriptions or in-app purchases, and VidSave does not collect payment or billing information.',
       ),
       _buildPolicyCard(
         cardBg: cardBg,
@@ -486,11 +468,11 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
         isDark: isDark,
         icon: Icons.delete_forever_rounded,
         iconColor: Colors.redAccent,
-        title: '7. Account & Data Deletion (Google Play Compliance)',
+        title: '6. Account & Data Deletion (Google Play Compliance)',
         content:
             'We strictly abide by Google Play\'s Account Deletion Requirement:\n\n'
             'When a user taps "Delete Account" in Settings or Profile:\n'
-            '• Profile information, subscription links, session tokens, and download logs are permanently purged from all databases.\n'
+            '• Profile information, session tokens, and download logs are permanently purged from all databases.\n'
             '• Users may also email admindestekk@gmail.com with their Support Code to request immediate manual deletion.',
       ),
       _buildPolicyCard(
@@ -499,7 +481,7 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
         isDark: isDark,
         icon: Icons.child_care_rounded,
         iconColor: const Color(0xFF06B6D4),
-        title: '8. Children\'s Privacy (COPPA)',
+        title: '7. Children\'s Privacy (COPPA)',
         content: 'VidSave is not directed to children under 13 years of age, and we do not knowingly collect personal information from children.',
       ),
       _buildPolicyCard(
@@ -508,7 +490,7 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
         isDark: isDark,
         icon: Icons.gavel_rounded,
         iconColor: const Color(0xFF64748B),
-        title: '9. Copyright, YouTube Restrictions & Disclaimer',
+        title: '8. Copyright, YouTube Restrictions & Disclaimer',
         content:
             '• Google Play Store & YouTube Restrictions: In strict accordance with Google Play Store Terms of Service and developer content policies, downloading content from the YouTube platform is legally restricted and strictly prohibited. VidSave does not support, process, or permit downloading any video or audio from YouTube. VidSave operates legally and seamlessly for platforms such as Instagram, TikTok, and Facebook.\n\n'
             '• Fair Use & Copyright Compliance: VidSave does not encourage or facilitate unauthorized downloading or redistribution of copyrighted content. The application is built solely for personal archiving, open-source media, and fair use purposes. Users are strictly responsible for adhering to applicable copyright laws and individual platform terms of service.',

@@ -15,7 +15,7 @@ class AdmobTestScreen extends StatelessWidget {
         children: const [
           Text(
             'Google test reklam birimleri kullanılır. Geçiş ve açılış '
-            'reklamları yalnızca uygulamanın sıklık ve Premium kurallarına '
+            'reklamları yalnızca uygulamanın sıklık ve AdShield kurallarına '
             'uygun olduğunda gösterilir.',
           ),
           SizedBox(height: 16),

@@ -20,8 +20,8 @@ import 'package:vid_downloader_app/main.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
 import 'package:vid_downloader_app/more_screen.dart';
 import 'package:vid_downloader_app/music_player.dart';
-import 'package:vid_downloader_app/subscription_screen.dart';
 import 'package:vid_downloader_app/screens/onboarding_screen.dart';
+import 'package:vid_downloader_app/screens/private_vault_screen.dart';
 import 'package:vid_downloader_app/video_player_screen.dart';
 import 'package:vid_downloader_app/welcome_screen.dart';
 import 'package:vid_downloader_app/app_localizations.dart';
@@ -138,7 +138,7 @@ void main() {
     );
   });
 
-  testWidgets('navigation order and ad label fit on a narrow phone', (tester) async {
+  testWidgets('navigation order and vault label fit on a narrow phone', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: VidSaveHomePage(
@@ -168,13 +168,13 @@ void main() {
     final bar = tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar));
     expect(
       bar.items.map((item) => item.label).toList(),
-      ['Reklamları Kapat', 'İndir', 'Toplu İndirme', 'Ayarlar'],
+      ['Gizli Kasa', 'İndir', 'Toplu İndirme', 'Ayarlar'],
     );
-    final adLabel = find.descendant(
+    final vaultLabel = find.descendant(
       of: find.byType(BottomNavigationBar),
-      matching: find.text('Reklamları Kapat'),
+      matching: find.text('Gizli Kasa'),
     );
-    final paragraph = tester.renderObject<RenderParagraph>(adLabel);
+    final paragraph = tester.renderObject<RenderParagraph>(vaultLabel);
     expect(paragraph.getMaxIntrinsicWidth(double.infinity), lessThanOrEqualTo(paragraph.size.width));
   });
 
@@ -237,6 +237,41 @@ void main() {
     expect(find.byType(DownloadFormatBottomSheet), findsOneWidget);
   });
 
+  testWidgets('vault bottom-bar item opens the private vault', (tester) async {
+    const secureStorageChannel = MethodChannel(
+      'plugins.it_nomads.com/flutter_secure_storage',
+    );
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      secureStorageChannel,
+      (call) async => null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        secureStorageChannel,
+        null,
+      ),
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: VidSaveHomePage(
+          library: _TestMediaLibrary(),
+          backendSettingsStore: _EmptyBackendSettingsStore(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(BottomNavigationBar),
+        matching: find.text('Gizli Kasa'),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(PrivateVaultScreen), findsOneWidget);
+  });
+
   testWidgets('back button returns to the İndir tab before leaving the app', (
     WidgetTester tester,
   ) async {
@@ -269,14 +304,14 @@ void main() {
     BottomNavigationBar navBar() =>
         tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar));
 
-    final disableAdsButton = find.descendant(
+    final bulkTab = find.descendant(
       of: find.byType(BottomNavigationBar),
-      matching: find.text('Reklamları Kapat'),
+      matching: find.text('Toplu İndirme'),
     );
 
-    await tester.tap(disableAdsButton);
+    await tester.tap(bulkTab);
     await tester.pumpAndSettle();
-    expect(find.byType(SubscriptionScreen), findsOneWidget);
+    expect(navBar().currentIndex, 2);
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -308,9 +343,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final disableAdsButton = find.descendant(
+    final vaultButton = find.descendant(
       of: find.byType(BottomNavigationBar),
-      matching: find.text('Reklamları Kapat'),
+      matching: find.text('Gizli Kasa'),
     );
     final bulkTab = find.descendant(
       of: find.byType(BottomNavigationBar),
@@ -325,13 +360,7 @@ void main() {
       matching: find.text('İndir'),
     );
 
-    await tester.tap(disableAdsButton);
-    await tester.pumpAndSettle();
-    expect(find.byType(SubscriptionScreen), findsOneWidget);
-
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    expect(find.byType(SubscriptionScreen), findsNothing);
+    expect(vaultButton, findsOneWidget);
 
     await tester.tap(bulkTab);
     await tester.pumpAndSettle();

@@ -32,7 +32,7 @@ class BatchRowState {
 }
 
 /// Kullanıcıların dinamik olarak link satırları ekleyip silebildiği,
-/// Premium AdMob ödüllü reklam onaylı ve Dio 403 tarayıcı başlıklarıyla
+/// Dio 403 tarayıcı başlıklarıyla
 /// tüm medyaları cihaz içinde (Client-Side) sırayla indiren Toplu İndirme Ekranı.
 class BatchDownloadScreen extends StatefulWidget {
   const BatchDownloadScreen({super.key, this.resolver, this.downloader});
@@ -133,125 +133,7 @@ class _BatchDownloadScreenState extends State<BatchDownloadScreen> {
       return;
     }
 
-    // 2. PREMİUM KONTROLÜ
-    final isPremium = await AdmobService.instance.checkIsPremium();
-
-    if (!isPremium) {
-      // Premium değilse: Önce yasal AdMob ödüllü reklam onay diyalogunu aç
-      final accepted = await _showRewardedConsentDialog();
-      if (accepted != true || !mounted) {
-        return; // Kullanıcı vazgeçti veya diyalog kapatıldı
-      }
-
-      // Kullanıcı onayladı -> AdMob Ödüllü Reklamını Oynat
-      await AdmobService.instance.showRewardedAdOrBypass(
-        onRewardEarned: () async {
-          if (!mounted) return;
-          await _executeQueueDownload(filledIndices);
-        },
-        onAdDismissedWithoutReward: () {
-          if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Reklam tamamlanmadığı için toplu indirme başlatılamadı.',
-              ),
-              backgroundColor: Colors.redAccent,
-            ),
-          );
-        },
-      );
-    } else {
-      // Premium üye -> AdMob bypass, doğrudan kuyruğu başlat
-      await _executeQueueDownload(filledIndices);
-    }
-  }
-
-  /// Google Play & AdMob politikalarına %100 uyumlu yasal Ödüllü Reklam Onay Diyalogu
-  Future<bool?> _showRewardedConsentDialog() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return showDialog<bool>(
-      context: context,
-      barrierDismissible: true,
-      builder: (dialogCtx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        backgroundColor: isDark ? const Color(0xFF1E2630) : Colors.white,
-        title: const Row(
-          children: [
-            Icon(
-              Icons.ondemand_video,
-              color: ThemeService.primaryColor,
-              size: 26,
-            ),
-            SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                'Ücretsiz İndirme Hakkı Kazan!',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-              ),
-            ),
-          ],
-        ),
-        content: Text(
-          'Toplu indirme kuyruğunu başlatmak için kısa bir ödüllü reklam izlemek ister misiniz? Reklamı sonuna kadar izlediğinizde tüm bağlantılarınız sırayla otomatik olarak indirilecektir.',
-          style: TextStyle(
-            color: isDark ? Colors.white70 : Colors.black87,
-            fontSize: 13.5,
-            height: 1.45,
-          ),
-        ),
-        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.of(dialogCtx).pop(false),
-                  style: TextButton.styleFrom(
-                    foregroundColor: isDark
-                        ? Colors.white60
-                        : Colors.grey.shade700,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(
-                        color: isDark
-                            ? Colors.white.withValues(alpha: 0.15)
-                            : Colors.grey.shade300,
-                      ),
-                    ),
-                  ),
-                  child: const Text(
-                    'Vazgeç',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FilledButton(
-                  onPressed: () => Navigator.of(dialogCtx).pop(true),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: ThemeService.primaryColor,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    elevation: 0,
-                  ),
-                  child: const Text(
-                    'Reklamı İzle ve Başlat',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
+    await _executeQueueDownload(filledIndices);
   }
 
   /// 2. KUYRUK MEKANİZMASI:

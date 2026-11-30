@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
-import 'admob_service.dart';
 import 'client_media_resolver.dart';
 import 'download_exception_handler.dart';
 import 'media_downloader.dart';
@@ -199,126 +198,8 @@ class _QuickDownloadDialogState extends State<QuickDownloadDialog> {
       return;
     }
 
-    // 1. Premium Kontrolü: Kullanıcı isPremium == true ise hiçbir şey sorma, reklamı tamamen bypass et
-    final isPremium = await AdmobService.instance.checkIsPremium();
-    if (isPremium) {
-      if (!mounted) return;
-      await _executeDownload(kind);
-      return;
-    }
-
-    // 2 & 3. Ücretsiz Kullanıcı İçin Yasal Pop-up (Rewarded Ad Consent Dialog)
     if (!mounted) return;
-    final userAccepted = await _showRewardedConsentDialog();
-    if (userAccepted != true) {
-      if (mounted && widget.initialDownloadKind != null) {
-        Navigator.of(context).pop();
-      }
-      return; // Kullanıcı 'Vazgeç' dedi veya pencereyi kapattı
-    }
-    if (!mounted) return;
-
-    // 4. Reklam Tetikleyici: AdMob ödüllü test reklamını oynat
-    await AdmobService.instance.showRewardedAdOrBypass(
-      onRewardEarned: () async {
-        if (!mounted) return;
-        await _executeDownload(kind);
-      },
-    );
-  }
-
-  /// Google Play ve AdMob politikalarına %100 uyumlu Ödüllü Reklam İzni ve Onay Diyalogu
-  Future<bool?> _showRewardedConsentDialog() {
-    return showDialog<bool>(
-      context: context,
-      barrierDismissible: true,
-      builder: (dialogCtx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        backgroundColor: const Color(0xFF1E2630),
-        title: Row(
-          children: [
-            const Icon(
-              Icons.ondemand_video,
-              color: QuickDownloadDialog.accentColor,
-              size: 26,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                context.tr('rewarded_ad_title'),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ],
-        ),
-        content: Text(
-          context.tr('rewarded_ad_desc'),
-          style: const TextStyle(
-            color: Colors.white70,
-            fontSize: 13.5,
-            height: 1.45,
-          ),
-        ),
-        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        actions: [
-          Row(
-            children: [
-              // Gri renkli 'Vazgeç' butonu
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.of(dialogCtx).pop(false),
-                  style: TextButton.styleFrom(
-                    foregroundColor: Colors.white60,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(
-                        color: Colors.white.withValues(alpha: 0.15),
-                      ),
-                    ),
-                  ),
-                  child: Text(
-                    context.tr('btn_cancel'),
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              // Turuncu-mercan renkli 'Reklamı İzle ve İndir' butonu
-              Expanded(
-                child: FilledButton(
-                  onPressed: () => Navigator.of(dialogCtx).pop(true),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: QuickDownloadDialog.accentColor,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    elevation: 0,
-                  ),
-                  child: Text(
-                    context.tr('watch_ad_and_download'),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
+    await _executeDownload(kind);
   }
 
   Future<void> _executeDownload(DownloadKind kind) async {
@@ -440,7 +321,7 @@ class _QuickDownloadDialogState extends State<QuickDownloadDialog> {
       child: Container(
         constraints: const BoxConstraints(maxWidth: 400),
         decoration: BoxDecoration(
-          color: const Color(0xFF1E1E1E), // Premium koyu gri/siyah ton
+          color: const Color(0xFF1E1E1E),
           borderRadius: BorderRadius.circular(24),
           border: Border.all(
             color: Colors.white.withValues(alpha: 0.08),

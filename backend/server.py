@@ -336,6 +336,9 @@ def _init_db() -> None:
     conn = None
     try:
         conn = sqlite3.connect(DB_PATH)
+        conn.execute("DROP TABLE IF EXISTS user_subscriptions")
+        conn.execute("DROP TABLE IF EXISTS play_purchase_claims")
+        conn.execute("DROP TABLE IF EXISTS subscriptions")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS user_cookies (
@@ -374,55 +377,6 @@ def _init_db() -> None:
             )
             """
         )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS subscriptions (
-                id TEXT PRIMARY KEY,
-                user_id TEXT,
-                lang TEXT NOT NULL,
-                amount REAL NOT NULL,
-                currency TEXT NOT NULL,
-                vat_included INTEGER DEFAULT 1,
-                status TEXT NOT NULL,
-                invoice_id TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS user_subscriptions (
-                user_id TEXT PRIMARY KEY,
-                is_premium INTEGER DEFAULT 1,
-                premium_until TIMESTAMP,
-                product_id TEXT,
-                purchase_token TEXT,
-                entitlement_source TEXT,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS play_purchase_claims (
-                token_hash TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                premium_until TEXT,
-                superseded INTEGER NOT NULL DEFAULT 0,
-                verified_at INTEGER NOT NULL DEFAULT 0
-            )
-            """
-        )
-        try:
-            conn.execute("ALTER TABLE play_purchase_claims ADD COLUMN verified_at INTEGER NOT NULL DEFAULT 0")
-        except sqlite3.OperationalError as exc:
-            if "duplicate column name" not in str(exc).lower():
-                raise
-        try:
-            conn.execute("ALTER TABLE user_subscriptions ADD COLUMN entitlement_source TEXT")
-        except sqlite3.OperationalError as exc:
-            if "duplicate column name" not in str(exc).lower():
-                raise
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS users (
@@ -3430,31 +3384,6 @@ def api_auth_google() -> Response | tuple[Response, int]:
 
         token = _issue_auth_session(conn, user_id)
 
-        # Check premium subscription status
-        cur = conn.cursor()
-        cur.execute("SELECT premium_until, is_premium, entitlement_source FROM user_subscriptions WHERE user_id = ?", (user_id,))
-        sub_row = cur.fetchone()
-        is_premium = False
-        premium_until = None
-        if sub_row:
-            prem_until_str, is_prem_flag = sub_row[0], sub_row[1]
-            if is_prem_flag and prem_until_str and sub_row[2] == "google_play":
-                try:
-                    premium_date = datetime.datetime.fromisoformat(
-                        str(prem_until_str).replace("Z", "+00:00")
-                    )
-                    if premium_date.tzinfo is None:
-                        premium_date = premium_date.replace(
-                            tzinfo=datetime.timezone.utc
-                        )
-                    if premium_date > datetime.datetime.now(datetime.timezone.utc):
-                        is_premium = True
-                        premium_until = premium_date.astimezone(
-                            datetime.timezone.utc
-                        ).isoformat()
-                except ValueError:
-                    logging.warning("Invalid premium expiry for user %s", user_id)
-
         conn.commit()
     except sqlite3.Error:
         logging.exception("Google auth DB error")
@@ -3469,8 +3398,6 @@ def api_auth_google() -> Response | tuple[Response, int]:
         status="ok",
         success=True,
         token=token,
-        is_premium=is_premium,
-        premium_until=premium_until,
         user={
             "id": user_id,
             "email": email,
@@ -3509,119 +3436,9 @@ def api_logout() -> Response | tuple[Response, int]:
     return jsonify(status="ok", success=True)
 
 
-@app.post("/api/auth/verify-purchase")
-def api_verify_purchase() -> Response | tuple[Response, int]:
-    """Grant an account the paid entitlement reported by Google Play."""
-    if not _authorized():
-        return jsonify(status="error", error={"code": "unauthorized"}), 401
-
-    body = request.get_json(silent=True) or {}
-    user = _current_user()
-    if user is None:
-        return jsonify(status="error", error={"code": "auth.required"}), 401
-    user_id = user["id"]
-    token = body.get("token") or body.get("purchaseToken") or body.get("serverVerificationData")
-    if not isinstance(token, str) or not token.strip() or len(token) > 4096:
-        return jsonify(status="error", error={"code": "token.missing"}), 400
-    token = token.strip()
-    product_id = body.get("productId") or body.get("product_id") or google_verification.PRODUCT
-    if product_id != google_verification.PRODUCT:
-        return jsonify(status="error", error={"code": "purchase.product_invalid"}), 400
-    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-    verification_started = time.time_ns()
-    try:
-        expiry, linked_token = google_verification.verify_play_purchase(token)
-    except google_verification.VerificationError as error:
-        if error.code in ("purchase.invalid", "purchase.inactive"):
-            try:
-                with closing(sqlite3.connect(DB_PATH)) as conn:
-                    conn.execute("BEGIN IMMEDIATE")
-                    previous = conn.execute(
-                        "SELECT verified_at FROM play_purchase_claims WHERE token_hash = ? AND user_id = ?",
-                        (token_hash, user_id),
-                    ).fetchone()
-                    if previous and previous[0] > verification_started:
-                        conn.rollback()
-                        return jsonify(status="error", error={"code": "purchase.verification_stale"}), 409
-                    conn.execute(
-                        "UPDATE play_purchase_claims SET premium_until = NULL, verified_at = ? WHERE token_hash = ? AND user_id = ?",
-                        (verification_started, token_hash, user_id),
-                    )
-                    remaining = conn.execute(
-                        "SELECT MAX(premium_until) FROM play_purchase_claims WHERE user_id = ?", (user_id,)
-                    ).fetchone()[0]
-                    conn.execute(
-                        "UPDATE user_subscriptions SET is_premium = ?, premium_until = ?, updated_at = CURRENT_TIMESTAMP "
-                        "WHERE user_id = ? AND entitlement_source = 'google_play'",
-                        (int(remaining is not None), remaining, user_id),
-                    )
-                    conn.commit()
-            except sqlite3.Error:
-                logging.error("Purchase entitlement persistence failed")
-                return jsonify(status="error", error={"code": "purchase.record_failed"}), 500
-        return jsonify(status="error", error={"code": error.code}), error.status
-
-    linked_hash = hashlib.sha256(linked_token.encode("utf-8")).hexdigest() if linked_token else None
-    try:
-        with closing(sqlite3.connect(DB_PATH)) as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            for claim_hash in {token_hash, linked_hash} - {None}:
-                row = conn.execute(
-                    "SELECT user_id, superseded, verified_at FROM play_purchase_claims WHERE token_hash = ?", (claim_hash,)
-                ).fetchone()
-                if row and row[0] != user_id:
-                    conn.rollback()
-                    return jsonify(status="error", error={"code": "purchase.already_claimed"}), 409
-                if row and row[1] and claim_hash == token_hash:
-                    conn.rollback()
-                    return jsonify(status="error", error={"code": "purchase.superseded"}), 409
-                if row and claim_hash == token_hash and row[2] > verification_started:
-                    conn.rollback()
-                    return jsonify(status="error", error={"code": "purchase.verification_stale"}), 409
-                conn.execute(
-                    "INSERT OR IGNORE INTO play_purchase_claims (token_hash, user_id) VALUES (?, ?)",
-                    (claim_hash, user_id),
-                )
-            expiry_str = expiry.astimezone(datetime.timezone.utc).isoformat()
-            conn.execute(
-                "UPDATE play_purchase_claims SET premium_until = ?, verified_at = ? WHERE token_hash = ?",
-                (expiry_str, verification_started, token_hash),
-            )
-            # Replaced purchases must not extend entitlement beyond their replacement.
-            if linked_hash and linked_hash != token_hash:
-                conn.execute("UPDATE play_purchase_claims SET premium_until = NULL, superseded = 1 WHERE token_hash = ?", (linked_hash,))
-            effective_until = conn.execute(
-                "SELECT MAX(premium_until) FROM play_purchase_claims WHERE user_id = ?", (user_id,)
-            ).fetchone()[0]
-            conn.execute(
-                """
-                INSERT INTO user_subscriptions (user_id, is_premium, premium_until, product_id, purchase_token, entitlement_source, updated_at)
-                VALUES (?, 1, ?, ?, NULL, 'google_play', CURRENT_TIMESTAMP)
-                ON CONFLICT(user_id) DO UPDATE SET is_premium = 1,
-                    premium_until = excluded.premium_until, product_id = excluded.product_id,
-                    purchase_token = NULL, entitlement_source = 'google_play', updated_at = CURRENT_TIMESTAMP
-                """,
-                (user_id, effective_until, product_id),
-            )
-            conn.commit()
-    except sqlite3.Error:
-        logging.error("Purchase entitlement persistence failed")
-        return jsonify(status="error", error={"code": "purchase.record_failed"}), 500
-
-    return jsonify(
-        status="ok",
-        success=True,
-        verified=True,
-        userId=user_id,
-        productId=product_id,
-        premiumUntil=effective_until,
-        receiptMessage="Google Play subscription verified.",
-    )
-
-
 @app.post("/api/auth/delete-account")
 def api_delete_account() -> Response:
-    """Delete the subscription records owned by a single app installation."""
+    """Delete the account and its associated data."""
     if not _authorized():
         return jsonify(status="error", error={"code": "unauthorized"}), 401
 
@@ -3636,14 +3453,6 @@ def api_delete_account() -> Response:
         conn = sqlite3.connect(DB_PATH)
         conn.execute("DELETE FROM auth_sessions WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM firebase_identities WHERE user_id = ?", (user_id,))
-        conn.execute(
-            "DELETE FROM user_subscriptions WHERE user_id = ?",
-            (user_id,),
-        )
-        conn.execute(
-            "DELETE FROM subscriptions WHERE user_id = ?",
-            (user_id,),
-        )
         conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
         conn.commit()
     except Exception:

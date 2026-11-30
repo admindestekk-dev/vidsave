@@ -129,7 +129,7 @@ class _SplashScreenState extends State<SplashScreen>
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'PREMIUM VIDEO & MP3 DOWNLOADER',
+                      'VIDEO & MP3 DOWNLOADER',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.bold,

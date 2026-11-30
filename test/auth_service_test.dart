@@ -7,7 +7,6 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vid_downloader_app/auth_service.dart';
 import 'package:vid_downloader_app/backend_settings.dart';
-import 'package:vid_downloader_app/subscription_screen.dart';
 
 class _MemoryTokenStore implements AuthTokenStore {
   String? token;
@@ -257,25 +256,8 @@ void main() {
       ),
     );
 
-    await SubscriptionScreen.savePremiumStatus(DateTime.utc(2099));
     expect(await auth.currentUser(), isNull);
     expect(tokenStore.token, isNull);
     expect(tokenStore.userId, isNull);
-    expect(await SubscriptionScreen.readPremiumStatus(), isFalse);
-  });
-
-  test('logging out clears the local premium entitlement', () async {
-    final tokenStore = _MemoryTokenStore()..token = 'session-token';
-    final auth = AuthService(
-      settingsStore: _SettingsStore(),
-      tokenStore: tokenStore,
-      httpClient: MockClient((_) async => http.Response('{}', 200)),
-    );
-    await SubscriptionScreen.savePremiumStatus(DateTime.utc(2099));
-
-    await auth.logout();
-
-    expect(await SubscriptionScreen.readPremiumStatus(), isFalse);
-    expect(tokenStore.token, isNull);
   });
 }

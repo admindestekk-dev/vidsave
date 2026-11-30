@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// VidSave Premium Minimal Micro Toast (Bildirim/Toast Katmanı)
+/// VidSave minimal micro toast notification layer.
 ///
 /// Ekranda kaba kutular tutmak yerine, işlem başladığında veya tamamlandığında
 /// sadece 2 saniye süzülüp kaybolan şık, minimal turuncu/teal mikro bildirim katmanı.

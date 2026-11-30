@@ -247,7 +247,7 @@ class PlatformSpecificTests(unittest.TestCase):
         self.assertEqual(server.ydl_opts["http_chunk_size"], 1024 * 1024)
 
 
-class PurchaseVerificationTests(unittest.TestCase):
+class RemovedPurchaseBillingTests(unittest.TestCase):
     def setUp(self):
         self._temporary_directory = tempfile.TemporaryDirectory()
         self._original_db_path = server.DB_PATH
@@ -269,12 +269,24 @@ class PurchaseVerificationTests(unittest.TestCase):
         server.limiter.reset()
         self._temporary_directory.cleanup()
 
-    def test_verify_purchase_requires_authenticated_user(self):
+    def test_purchase_endpoint_and_legacy_tables_are_removed(self):
+        with closing(sqlite3.connect(server.DB_PATH)) as conn:
+            conn.execute("CREATE TABLE user_subscriptions (user_id TEXT)")
+            conn.execute("CREATE TABLE play_purchase_claims (token_hash TEXT)")
+            conn.execute("CREATE TABLE subscriptions (id TEXT)")
+            conn.commit()
+        server._init_db()
+
         response = self.client.post(
             "/api/auth/verify-purchase", json={"token": "receipt"}
         )
-        self.assertEqual(response.status_code, 401)
-        self.assertEqual(response.get_json()["error"]["code"], "auth.required")
+        self.assertEqual(response.status_code, 405)
+        with closing(sqlite3.connect(server.DB_PATH)) as conn:
+            tables = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' "
+                "AND name IN ('user_subscriptions', 'play_purchase_claims', 'subscriptions')"
+            ).fetchall()
+        self.assertEqual(tables, [])
 
     def test_delete_account_only_deletes_the_requested_installation(self):
         user_a = "11111111-1111-4111-8111-111111111111"
@@ -282,13 +294,9 @@ class PurchaseVerificationTests(unittest.TestCase):
         with closing(sqlite3.connect(server.DB_PATH)) as conn:
             for user_id in (user_a, user_b):
                 conn.execute(
-                    "INSERT INTO user_subscriptions (user_id) VALUES (?)",
-                    (user_id,),
-                )
-                conn.execute(
-                    "INSERT INTO subscriptions (id, user_id, lang, amount, currency, status) "
-                    "VALUES (?, ?, 'tr', 9.99, 'TRY', 'active')",
-                    (f"sub_{user_id}", user_id),
+                    "INSERT INTO auth_sessions (token_hash, user_id, created_at, expires_at) "
+                    "VALUES (?, ?, ?, ?)",
+                    (f"session-{user_id}", user_id, 0, 9999999999),
                 )
             conn.execute(
                 "INSERT INTO user_cookies (platform, cookies) VALUES ('instagram', 'session=shared')"
@@ -303,17 +311,13 @@ class PurchaseVerificationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.get_json()["success"])
         with closing(sqlite3.connect(server.DB_PATH)) as conn:
-            subscriptions = conn.execute(
-                "SELECT user_id FROM user_subscriptions ORDER BY user_id"
-            ).fetchall()
-            invoices = conn.execute(
-                "SELECT user_id FROM subscriptions ORDER BY user_id"
+            sessions = conn.execute(
+                "SELECT user_id FROM auth_sessions ORDER BY user_id"
             ).fetchall()
             cookies = conn.execute("SELECT cookies FROM user_cookies").fetchall()
             jobs = conn.execute("SELECT id FROM jobs WHERE id = ?", (job.id,)).fetchall()
 
-        self.assertEqual(subscriptions, [(user_b,)])
-        self.assertEqual(invoices, [(user_b,)])
+        self.assertEqual(sessions, [(user_b,)])
         self.assertEqual(cookies, [("session=shared",)])
         self.assertEqual(jobs, [(job.id,)])
         self.assertIn(job.id, server._JOBS)
@@ -330,12 +334,6 @@ class PurchaseVerificationTests(unittest.TestCase):
 
     def test_delete_account_requires_configured_api_key(self):
         user_id = "11111111-1111-4111-8111-111111111111"
-        with closing(sqlite3.connect(server.DB_PATH)) as conn:
-            conn.execute(
-                "INSERT INTO user_subscriptions (user_id) VALUES (?)", (user_id,)
-            )
-            conn.commit()
-
         server.API_KEY = "test-api-key"
         response = self.client.post(
             "/api/auth/delete-account",
@@ -343,12 +341,6 @@ class PurchaseVerificationTests(unittest.TestCase):
             json={"userId": user_id},
         )
         self.assertEqual(response.status_code, 401)
-        with closing(sqlite3.connect(server.DB_PATH)) as conn:
-            count = conn.execute(
-                "SELECT COUNT(*) FROM user_subscriptions WHERE user_id = ?",
-                (user_id,),
-            ).fetchone()[0]
-        self.assertEqual(count, 1)
 
 
 if __name__ == "__main__":

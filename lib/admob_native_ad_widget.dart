@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -7,7 +6,6 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import 'admob_service.dart';
 import 'services/ad_shield_service.dart';
-import 'subscription_screen.dart';
 
 /// AdMob ve Google Play politikalarına tam uyumlu Yerel (Native) Reklam Bileşeni.
 ///
@@ -29,33 +27,16 @@ class AdmobNativeAdWidget extends StatefulWidget {
 class _AdmobNativeAdWidgetState extends State<AdmobNativeAdWidget> {
   NativeAd? _nativeAd;
   bool _isLoaded = false;
-  bool _isPremium = false;
+  bool _isSuppressed = false;
   int _loadGeneration = 0;
 
   @override
   void initState() {
     super.initState();
-    SubscriptionScreen.premiumStatusChanges.addListener(_onPremiumStatusChanged);
-    _checkPremiumAndLoad();
+    _checkAdShieldAndLoad();
   }
 
-  void _onPremiumStatusChanged() {
-    if (SubscriptionScreen.premiumStatusChanges.value == true) {
-      _loadGeneration++;
-      _nativeAd?.dispose();
-      _nativeAd = null;
-      if (mounted) {
-        setState(() {
-          _isPremium = true;
-          _isLoaded = false;
-        });
-      }
-    } else {
-      unawaited(_checkPremiumAndLoad());
-    }
-  }
-
-  Future<void> _checkPremiumAndLoad() async {
+  Future<void> _checkAdShieldAndLoad() async {
     final generation = ++_loadGeneration;
     if (!AdmobService.enableAds ||
         kIsWeb ||
@@ -64,24 +45,24 @@ class _AdmobNativeAdWidgetState extends State<AdmobNativeAdWidget> {
     }
     if (AdmobService.instance.isRunningInTest) return;
 
-    final isPrem = await AdmobService.instance.checkIsPremium();
     final isBlocked = await AdShieldService.instance.isAdBlocked();
     if (!mounted || generation != _loadGeneration) return;
-    if (isPrem || isBlocked) {
+    if (isBlocked) {
       setState(() {
-        _isPremium = true;
+        _isSuppressed = true;
         _isLoaded = false;
       });
       _nativeAd?.dispose();
       _nativeAd = null;
       return;
     }
-    if (_isPremium) setState(() => _isPremium = false);
+    if (_isSuppressed) setState(() => _isSuppressed = false);
     if (_nativeAd != null) return;
 
     await AdmobService.instance.initialize();
-    if (!mounted || generation != _loadGeneration ||
-        await AdmobService.instance.checkIsPremium()) {
+    if (!mounted ||
+        generation != _loadGeneration ||
+        await AdShieldService.instance.isAdBlocked()) {
       return;
     }
     if (!mounted || generation != _loadGeneration) return;
@@ -107,7 +88,7 @@ class _AdmobNativeAdWidgetState extends State<AdmobNativeAdWidget> {
           AdShieldService.instance.registerAdClick().then((newlyBlocked) {
             if (newlyBlocked && mounted) {
               setState(() {
-                _isPremium = true;
+                _isSuppressed = true;
                 _isLoaded = false;
               });
               _nativeAd?.dispose();
@@ -116,8 +97,8 @@ class _AdmobNativeAdWidgetState extends State<AdmobNativeAdWidget> {
           });
         },
         onAdLoaded: (ad) async {
-          final isPremium = await AdmobService.instance.checkIsPremium();
-          if (!mounted || isPremium || !identical(_nativeAd, ad)) {
+          final isBlocked = await AdShieldService.instance.isAdBlocked();
+          if (!mounted || isBlocked || !identical(_nativeAd, ad)) {
             if (identical(_nativeAd, ad)) _nativeAd = null;
             ad.dispose();
             return;
@@ -164,7 +145,6 @@ class _AdmobNativeAdWidgetState extends State<AdmobNativeAdWidget> {
 
   @override
   void dispose() {
-    SubscriptionScreen.premiumStatusChanges.removeListener(_onPremiumStatusChanged);
     _nativeAd?.dispose();
     _nativeAd = null;
     super.dispose();
@@ -173,7 +153,7 @@ class _AdmobNativeAdWidgetState extends State<AdmobNativeAdWidget> {
   @override
   Widget build(BuildContext context) {
     if (!AdmobService.enableAds ||
-        _isPremium ||
+        _isSuppressed ||
         !_isLoaded ||
         _nativeAd == null ||
         kIsWeb ||

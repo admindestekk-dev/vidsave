@@ -4,14 +4,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app_localizations.dart';
 import 'auth_service.dart';
 import 'storage_service.dart';
-import 'subscription_screen.dart';
 import 'user_identity_service.dart';
 import 'welcome_screen.dart';
 
 /// VidSave Kullanıcı Profil Ekranı (Profile Screen)
 ///
 /// Google ile giriş yapmış kullanıcının profil fotoğrafını, adını,
-/// e-posta adresini ve Premium abonelik durumunu dinamik olarak gösterir.
+/// e-posta adresini dinamik olarak gösterir.
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key, this.authService, this.onLoggedOut});
 
@@ -26,12 +25,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String _name = '';
   String _email = '';
   String _avatarUrl = '';
-  bool _isPremium = false;
   bool _loading = true;
 
   static const Color _brandColor = Color(0xFFFF5436);
   static const Color _darkBackground = Color(0xFF14191F);
-  static const Color _cardBackground = Color(0xFF1E252D);
 
   @override
   void initState() {
@@ -45,14 +42,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final email = prefs.getString(SecureAuthTokenStore.prefKeyUserEmail) ?? '';
     final avatar =
         prefs.getString(SecureAuthTokenStore.prefKeyUserAvatarUrl) ?? '';
-    final isPremium = await SubscriptionScreen.readPremiumStatus();
-
     if (!mounted) return;
     setState(() {
       _name = name;
       _email = email;
       _avatarUrl = avatar;
-      _isPremium = isPremium;
       _loading = false;
     });
 
@@ -111,8 +105,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
         content: Text(
           isTurkish
-              ? 'Hesabınızı ve sunucudaki tüm indirme geçmişinizi, üyelik kayıtlarınızı ve profil bilgilerinizi kalıcı olarak silmek istediğinizden emin misiniz? Bu işlem geri alınamaz.'
-              : 'Are you sure you want to permanently delete your account, subscription records, and profile data from our servers? This action cannot be undone.',
+              ? 'Hesabınızı, sunucudaki indirme geçmişinizi ve profil bilgilerinizi kalıcı olarak silmek istediğinizden emin misiniz? Bu işlem geri alınamaz.'
+              : 'Are you sure you want to permanently delete your account, download history, and profile data from our servers? This action cannot be undone.',
           style: const TextStyle(
             color: Color(0xFFB0BEC5),
             fontSize: 14,
@@ -162,9 +156,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       // Cihazdaki yerel verileri ve oturumu tamamen sıfırla
       await StorageService.clearAll();
       final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(SubscriptionScreen.prefKeyIsPremium);
-      await prefs.remove(SubscriptionScreen.prefKeySubscribedAt);
-      await prefs.remove(SubscriptionScreen.prefKeyPremiumUntil);
       await prefs.remove(WelcomeScreen.prefKeyHasSeenWelcome);
       await prefs.remove(SecureAuthTokenStore.prefKeyUserName);
       await prefs.remove(SecureAuthTokenStore.prefKeyUserEmail);
@@ -249,19 +240,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 : _buildFallbackAvatar(),
                           ),
                         ),
-                        if (_isPremium)
-                          Container(
-                            padding: const EdgeInsets.all(4),
-                            decoration: const BoxDecoration(
-                              color: Color(0xFFFFB703),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.star_rounded,
-                              color: Colors.white,
-                              size: 20,
-                            ),
-                          ),
                       ],
                     ),
                   ),
@@ -289,78 +267,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                   const SizedBox(height: 28),
-
-                  // Membership Card
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      color: _cardBackground,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: _isPremium
-                            ? const Color(0xFF0E7C4B)
-                            : Colors.white.withValues(alpha: 0.08),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: _isPremium
-                                ? const Color(0xFF0E7C4B).withValues(alpha: 0.2)
-                                : Colors.white.withValues(alpha: 0.06),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Icon(
-                            _isPremium
-                                ? Icons.workspace_premium_rounded
-                                : Icons.person_rounded,
-                            color: _isPremium
-                                ? const Color(0xFF1DB954)
-                                : const Color(0xFF8B9BA7),
-                            size: 28,
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                isTurkish
-                                    ? 'Üyelik Durumu'
-                                    : 'Membership Status',
-                                style: const TextStyle(
-                                  color: Color(0xFF8B9BA7),
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                _isPremium
-                                    ? (isTurkish
-                                          ? 'VidSave Premium (Aktif)'
-                                          : 'VidSave Premium (Active)')
-                                    : (isTurkish
-                                          ? 'Ücretsiz Üye'
-                                          : 'Free Member'),
-                                style: TextStyle(
-                                  color: _isPremium
-                                      ? const Color(0xFF1DB954)
-                                      : Colors.white,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
 
                   const SizedBox(height: 36),
 

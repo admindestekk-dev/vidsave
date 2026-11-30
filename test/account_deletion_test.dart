@@ -14,7 +14,6 @@ import 'package:vid_downloader_app/download_item_model.dart';
 import 'package:vid_downloader_app/locale_service.dart';
 import 'package:vid_downloader_app/more_screen.dart';
 import 'package:vid_downloader_app/storage_service.dart';
-import 'package:vid_downloader_app/subscription_screen.dart';
 import 'package:vid_downloader_app/user_identity_service.dart';
 import 'package:vid_downloader_app/welcome_screen.dart';
 
@@ -85,9 +84,6 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({
       'preserve_this_setting': 'keep',
-      SubscriptionScreen.prefKeyIsPremium: true,
-      SubscriptionScreen.prefKeySubscribedAt: '2026-10-01T00:00:00.000',
-      SubscriptionScreen.prefKeyPremiumUntil: '2099-12-31T23:59:59Z',
       WelcomeScreen.prefKeyHasSeenWelcome: true,
     });
     LocaleService.localeNotifier.value = const Locale('tr');
@@ -138,9 +134,6 @@ void main() {
 
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('preserve_this_setting'), 'keep');
-      expect(prefs.getBool(SubscriptionScreen.prefKeyIsPremium), isNull);
-      expect(prefs.getString(SubscriptionScreen.prefKeySubscribedAt), isNull);
-      expect(prefs.getString(SubscriptionScreen.prefKeyPremiumUntil), isNull);
       expect(prefs.getBool(WelcomeScreen.prefKeyHasSeenWelcome), isNull);
       expect(
         await UserIdentityService.getOrCreateUserId(),
@@ -179,7 +172,6 @@ void main() {
     expect((await StorageService.getItems()).single.id, 'download_1');
 
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getBool(SubscriptionScreen.prefKeyIsPremium), isTrue);
     expect(prefs.getBool(WelcomeScreen.prefKeyHasSeenWelcome), isTrue);
     expect(await UserIdentityService.getOrCreateUserId(), existingUserId);
   });

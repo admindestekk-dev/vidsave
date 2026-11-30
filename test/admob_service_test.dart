@@ -6,13 +6,12 @@ import 'package:vid_downloader_app/admob_banner_widget.dart';
 import 'package:vid_downloader_app/admob_native_ad_widget.dart';
 import 'package:vid_downloader_app/admob_service.dart';
 import 'package:vid_downloader_app/services/pro_server_reward_service.dart';
-import 'package:vid_downloader_app/subscription_screen.dart';
 import 'package:vid_downloader_app/widgets/pro_server_reward_card.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('AdmobService Architecture & Premium Filter Tests', () {
+  group('AdmobService Architecture Tests', () {
     setUp(() async {
       SharedPreferences.setMockInitialValues({});
     });
@@ -70,59 +69,6 @@ void main() {
           DebugGeography.debugGeographyOther,
         );
         expect(AdmobService.debugGeographyFor('unknown'), isNull);
-      },
-    );
-
-    test(
-      'checkIsPremium returns false by default for free/guest users',
-      () async {
-        final isPrem = await AdmobService.instance.checkIsPremium();
-        expect(isPrem, isFalse);
-      },
-    );
-
-    test('checkIsPremium returns true when subscription is active in SharedPreferences', () async {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(SubscriptionScreen.prefKeyIsPremium, true);
-      await prefs.setString(
-        SubscriptionScreen.prefKeyPremiumUntil,
-        '2099-12-31T23:59:59Z',
-      );
-
-      final isPrem = await AdmobService.instance.checkIsPremium();
-      expect(isPrem, isTrue);
-    });
-
-    test('expired premium status is cleared and does not bypass ads', () async {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(SubscriptionScreen.prefKeyIsPremium, true);
-      await prefs.setString(
-        SubscriptionScreen.prefKeyPremiumUntil,
-        '2000-01-01T00:00:00Z',
-      );
-
-      expect(await AdmobService.instance.checkIsPremium(), isFalse);
-      expect(prefs.getBool(SubscriptionScreen.prefKeyIsPremium), isNull);
-    });
-
-    test(
-      'showRewardedAdOrBypass bypasses AdMob directly when isPremium == true',
-      () async {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool(SubscriptionScreen.prefKeyIsPremium, true);
-        await prefs.setString(
-          SubscriptionScreen.prefKeyPremiumUntil,
-          '2099-12-31T23:59:59Z',
-        );
-
-        bool downloadCallbackCalled = false;
-        await AdmobService.instance.showRewardedAdOrBypass(
-          onRewardEarned: () {
-            downloadCallbackCalled = true;
-          },
-        );
-
-        expect(downloadCallbackCalled, isTrue);
       },
     );
 
@@ -200,9 +146,6 @@ void main() {
       expect(added, 3);
       expect(await ProServerRewardService.instance.getCredits(), 3);
       expect(await ProServerRewardService.instance.isProServerActive(), isTrue);
-
-      // checkIsPremium Pro kredisi varken true dönmeli
-      expect(await AdmobService.instance.checkIsPremium(), isTrue);
 
       // 1 kredi harca
       final consumed = await ProServerRewardService.instance.consumeCredit();

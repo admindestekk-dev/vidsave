@@ -7,7 +7,6 @@ import 'package:vid_downloader_app/home_screen.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
 import 'package:vid_downloader_app/quick_download_dialog.dart';
 import 'package:vid_downloader_app/services/micro_toast.dart';
-import 'package:vid_downloader_app/subscription_screen.dart';
 
 class _MockMediaResolver implements MediaResolver {
   @override
@@ -46,10 +45,7 @@ void main() {
 
   setUp(() {
     clipboardText = '';
-    SharedPreferences.setMockInitialValues({
-      SubscriptionScreen.prefKeyIsPremium: true,
-      SubscriptionScreen.prefKeyPremiumUntil: '2099-12-31T23:59:59Z',
-    });
+    SharedPreferences.setMockInitialValues({});
     ClipboardAutoDownloadService.resetLastHandled();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, (call) async {

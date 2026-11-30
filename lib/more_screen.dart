@@ -20,8 +20,6 @@ import 'privacy_policy_screen.dart';
 import 'profile_screen.dart';
 import 'screens/private_vault_screen.dart';
 import 'storage_service.dart';
-import 'subscription_screen.dart';
-import 'home_screen.dart';
 import 'theme_service.dart';
 import 'user_identity_service.dart';
 import 'welcome_screen.dart';
@@ -39,15 +37,15 @@ class MoreScreen extends StatefulWidget {
     required this.store,
     required this.resolver,
     this.authService,
+    this.onOpenBrowser,
     this.promptExternalOverlayOnStartup = false,
-    this.onPremiumActivated,
   });
 
   final BackendSettingsStore store;
   final BackendMediaResolver resolver;
   final AuthService? authService;
+  final VoidCallback? onOpenBrowser;
   final bool promptExternalOverlayOnStartup;
-  final VoidCallback? onPremiumActivated;
 
   @override
   State<MoreScreen> createState() => _MoreScreenState();
@@ -396,87 +394,6 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 10),
 
-              // PREMIUM ABONELİK KARTI
-              Container(
-                margin: const EdgeInsets.symmetric(vertical: 6),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFFFF5436), Color(0xFFFF7E40)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFFFF5436).withValues(alpha: 0.3),
-                      blurRadius: 14,
-                      offset: const Offset(0, 5),
-                    ),
-                  ],
-                ),
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(16),
-                    onTap: () {
-                      handlePremiumClick(
-                        context,
-                        authService: _authService,
-                        store: widget.store,
-                        onSubscribed: widget.onPremiumActivated,
-                      );
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.2),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.workspace_premium_rounded,
-                              color: Colors.white,
-                              size: 26,
-                            ),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  context.tr('premium_subscription'),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  context.tr('pro_banner_sub_inactive'),
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const Icon(
-                            Icons.arrow_forward_ios_rounded,
-                            color: Colors.white,
-                            size: 16,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
               FutureBuilder<bool>(
                 future: _hasStoredSession,
                 builder: (context, snapshot) {
@@ -635,6 +552,26 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
                 },
               ),
               const Divider(),
+
+              if (widget.onOpenBrowser != null) ...[
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    Icons.language_rounded,
+                    color: ThemeService.primaryColor,
+                  ),
+                  title: Text(
+                    context.tr('nav_browser'),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  trailing: const Icon(
+                    Icons.arrow_forward_ios_rounded,
+                    size: 16,
+                  ),
+                  onTap: widget.onOpenBrowser,
+                ),
+                const Divider(),
+              ],
 
               // GİZLİ KASA (PRIVATE VAULT) AYARI
               ListTile(
@@ -945,67 +882,6 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
                   resolver: widget.resolver,
                 ),
                 const SizedBox(height: 12),
-                Card(
-                  color: Theme.of(context).cardColor,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Text(
-                          'Abonelik / Premium Test Araçları',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        FilledButton.icon(
-                          key: const Key('dev_activate_premium_button'),
-                          onPressed: () async {
-                            final until =
-                                DateTime.now().add(const Duration(days: 30));
-                            await SubscriptionScreen.savePremiumStatus(until);
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Test Premium (30 Gün) başarıyla aktif edildi!',
-                                ),
-                                backgroundColor: Color(0xFF0E7C4B),
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.workspace_premium_rounded),
-                          label: const Text('Test Premium Aktifleştir (30 Gün)'),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFFFF5436),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          key: const Key('dev_reset_premium_button'),
-                          onPressed: () async {
-                            await SubscriptionScreen.clearPremiumStatus();
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Premium durumu sıfırlandı (Ücretsiz mod).',
-                                ),
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.refresh_rounded),
-                          label: const Text('Premium Durumunu Sıfırla'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
               ],
             ],
           ),
@@ -1077,9 +953,6 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
 
       await StorageService.clearAll();
       final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(SubscriptionScreen.prefKeyIsPremium);
-      await prefs.remove(SubscriptionScreen.prefKeySubscribedAt);
-      await prefs.remove(SubscriptionScreen.prefKeyPremiumUntil);
       await prefs.remove(WelcomeScreen.prefKeyHasSeenWelcome);
       await prefs.remove(SecureAuthTokenStore.prefKeyUserEmail);
       await prefs.remove(SecureAuthTokenStore.prefKeyUserName);

@@ -10,7 +10,6 @@ import 'package:vid_downloader_app/app_localizations.dart';
 import 'package:vid_downloader_app/auth_service.dart';
 import 'package:vid_downloader_app/backend_settings.dart';
 import 'package:vid_downloader_app/profile_screen.dart';
-import 'package:vid_downloader_app/subscription_screen.dart';
 import 'package:vid_downloader_app/welcome_screen.dart';
 
 class _FakeSettingsStore implements BackendSettingsStore {
@@ -68,8 +67,6 @@ void main() {
     SharedPreferences.setMockInitialValues({
       SecureAuthTokenStore.prefKeyUserName: 'Test Kullanıcı',
       SecureAuthTokenStore.prefKeyUserEmail: 'testuser@example.com',
-      SubscriptionScreen.prefKeyIsPremium: true,
-      SubscriptionScreen.prefKeyPremiumUntil: '2099-12-31T23:59:59Z',
       WelcomeScreen.prefKeyHasSeenWelcome: true,
     });
   });
@@ -146,9 +143,6 @@ void main() {
 
       // Stored token and preferences should be cleaned
       expect(await tokenStore.readToken(), isNull);
-      final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getBool(SubscriptionScreen.prefKeyIsPremium), isNull);
-      expect(prefs.getString(SubscriptionScreen.prefKeyPremiumUntil), isNull);
     },
   );
 }

@@ -93,9 +93,6 @@ Enable Google as a Firebase Authentication sign-in provider. Register the debug
 or upload certificate separately if testing builds signed with those keys.
 Google sign-in failures display their plugin details and any available native
 error code.
-Existing local Premium records from the previous unverified purchase flow are
-not trusted; affected subscribers must sign in and restore their purchases.
-
 ## Anti-bot resilience (backend)
 
 Platforms change their bot defences continuously, so no configuration can
@@ -153,12 +150,6 @@ Ad delivery and fill rates in each country depend on the AdMob account, app
 configuration, and available inventory; they cannot be guaranteed by client
 code alone.
 
-## Premium subscriptions
-
-Premium subscriptions are purchased through Google Play Billing and activated
-only after the backend verifies the purchase token. If the Play Store or monthly
-product is unavailable, the subscription cannot be started.
-
 ## Android external-app download shortcut
 
 The optional shortcut in **Daha Fazlası → Diğer uygulamalarda İNDİR** uses
@@ -198,7 +189,7 @@ If an opportunity is ineligible or an ad is unavailable, it is skipped rather
 than shown later. The operation count and interstitial cooldown survive app
 restarts. Background completions are counted but cannot show ads. App Open
 impressions are at least four hours apart, including across restarts. Active
-Premium subscribers do not load or see ads.
+All users follow the same ad-frequency and AdShield rules.
 
 ## Getting Started
 

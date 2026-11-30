@@ -59,7 +59,7 @@ void main() {
     });
 
     testWidgets(
-      'YouTube URL entered into QuickDownloadWindow triggers dark premium legal dialog',
+      'YouTube URL entered into QuickDownloadWindow triggers dark-themed legal dialog',
       (tester) async {
         await tester.pumpWidget(
           const MaterialApp(

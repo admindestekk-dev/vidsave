@@ -10,8 +10,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'services/ad_frequency_policy.dart';
 import 'services/ad_shield_service.dart';
 import 'services/download_manager.dart';
-import 'services/pro_server_reward_service.dart';
-import 'subscription_screen.dart';
 
 /// VidSave AdMob rewarded-ad manager.
 ///
@@ -19,9 +17,7 @@ import 'subscription_screen.dart';
 /// them with the app's own ad unit IDs only when configuring a production
 /// release; never click live ads while testing.
 class AdmobService {
-  AdmobService._() {
-    SubscriptionScreen.premiumStatusChanges.addListener(_onPremiumStatusChanged);
-  }
+  AdmobService._();
   static final AdmobService instance = AdmobService._();
 
   static const bool enableAds = false;
@@ -131,30 +127,6 @@ class AdmobService {
   void beginBatch() => _activeBatches++;
   void endBatch() => _activeBatches--;
 
-  void _onPremiumStatusChanged() {
-    if (SubscriptionScreen.premiumStatusChanges.value == true) {
-      dispose();
-    } else {
-      unawaited(() async {
-        await initialize();
-        if (_isInitialized && _canRequestAds) {
-          unawaited(loadRewardedAd());
-          unawaited(loadInterstitialAd());
-          unawaited(loadAppOpenAd());
-        }
-      }());
-    }
-  }
-
-  Future<bool> hasActiveSubscription() async {
-    try {
-      return await SubscriptionScreen.readPremiumStatus();
-    } catch (error, stackTrace) {
-      debugPrint('Premium durumu okunamadı: $error\n$stackTrace');
-      return true;
-    }
-  }
-
   Future<int> _recordOperationCount() async {
     if (!kIsWeb && Platform.isAndroid && !isRunningInTest) {
       final count = await _counterChannel.invokeMethod<int>('recordSuccess');
@@ -231,7 +203,6 @@ class AdmobService {
         isRunningInTest) {
       return;
     }
-    if (await hasActiveSubscription()) return;
     final existingInitialization = _initialization;
     if (existingInitialization != null) {
       await existingInitialization;
@@ -255,11 +226,10 @@ class AdmobService {
               : const <String>[],
         ),
       );
-      if (await hasActiveSubscription()) return;
       await MobileAds.instance.initialize();
       _isInitialized = true;
       await gatherConsentIfRequired();
-      if (_canRequestAds && !await hasActiveSubscription()) {
+      if (_canRequestAds) {
         unawaited(loadRewardedAd());
         unawaited(loadInterstitialAd());
         unawaited(loadAppOpenAd());
@@ -283,20 +253,12 @@ class AdmobService {
 
     _isLoadingInterstitial = true;
     try {
-      if (await hasActiveSubscription()) {
-        _isLoadingInterstitial = false;
-        return;
-      }
       InterstitialAd.load(
         adUnitId: testAdUnitId('interstitial'),
         request: const AdRequest(),
         adLoadCallback: InterstitialAdLoadCallback(
-          onAdLoaded: (ad) async {
-            if (await hasActiveSubscription()) {
-              ad.dispose();
-            } else {
-              _interstitialAd = ad;
-            }
+          onAdLoaded: (ad) {
+            _interstitialAd = ad;
             _isLoadingInterstitial = false;
           },
           onAdFailedToLoad: (error) {
@@ -318,8 +280,7 @@ class AdmobService {
         isRunningInTest ||
         kIsWeb ||
         !_isForeground ||
-        !_sessionClock.isRunning ||
-        await checkIsPremium()) {
+        !_sessionClock.isRunning) {
       return false;
     }
     // Tıklama kalkanı / sahtekarlık engeli kontrolü
@@ -343,7 +304,6 @@ class AdmobService {
     )) {
       return false;
     }
-    if (await checkIsPremium()) return false;
     try {
       if (await _readOperationCount() != successfulOperations) return false;
     } catch (error, stackTrace) {
@@ -412,21 +372,13 @@ class AdmobService {
 
     _isLoadingAppOpen = true;
     try {
-      if (await hasActiveSubscription()) {
-        _isLoadingAppOpen = false;
-        return;
-      }
       AppOpenAd.load(
         adUnitId: testAdUnitId('appOpen'),
         request: const AdRequest(),
         adLoadCallback: AppOpenAdLoadCallback(
-          onAdLoaded: (ad) async {
-            if (await hasActiveSubscription()) {
-              ad.dispose();
-            } else {
-              _appOpenAd = ad;
-              _appOpenLoadTime = DateTime.now();
-            }
+          onAdLoaded: (ad) {
+            _appOpenAd = ad;
+            _appOpenLoadTime = DateTime.now();
             _isLoadingAppOpen = false;
             debugPrint('AdmobService: App Open reklam yüklendi.');
           },
@@ -448,8 +400,7 @@ class AdmobService {
     if (!enableAds ||
         isRunningInTest ||
         kIsWeb ||
-        !_isForeground ||
-        await checkIsPremium()) {
+        !_isForeground) {
       return false;
     }
     // Tıklama kalkanı / sahtekarlık engeli kontrolü
@@ -468,7 +419,6 @@ class AdmobService {
     if (!AdFrequencyPolicy.canShowAppOpen(DateTime.now(), _lastAppOpenShownTime)) {
       return false;
     }
-    if (await checkIsPremium()) return false;
     if (!_isForeground || _isShowingFullScreenAd || _hasActiveDownloads) {
       return false;
     }
@@ -698,32 +648,11 @@ class AdmobService {
     if (onFailed != null) _pendingFailedCallbacks.add(onFailed);
 
     try {
-      if (await hasActiveSubscription()) {
-        _isLoading = false;
-        final callbacks = List<VoidCallback>.from(_pendingFailedCallbacks);
-        _pendingLoadedCallbacks.clear();
-        _pendingFailedCallbacks.clear();
-        for (final cb in callbacks) {
-          cb();
-        }
-        return;
-      }
       RewardedAd.load(
         adUnitId: rewardedAdUnitId,
         request: const AdRequest(),
         rewardedAdLoadCallback: RewardedAdLoadCallback(
-          onAdLoaded: (ad) async {
-            if (await hasActiveSubscription()) {
-              ad.dispose();
-              _isLoading = false;
-              final callbacks = List<VoidCallback>.from(_pendingFailedCallbacks);
-              _pendingLoadedCallbacks.clear();
-              _pendingFailedCallbacks.clear();
-              for (final cb in callbacks) {
-                cb();
-              }
-              return;
-            }
+          onAdLoaded: (ad) {
             _rewardedAd = ad;
             _isLoading = false;
             debugPrint('AdmobService: Ödüllü reklam başarıyla yüklendi.');
@@ -759,24 +688,10 @@ class AdmobService {
     }
   }
 
-  /// Kullanıcının aktif Premium üyeliği veya Pro indirme kredisi olup olmadığını sorgular
-  Future<bool> checkIsPremium() async {
-    try {
-      final isSubscribed = await SubscriptionScreen.readPremiumStatus();
-      if (isSubscribed) return true;
-      final credits = await ProServerRewardService.instance.getCredits();
-      return credits > 0;
-    } catch (error, stackTrace) {
-      debugPrint('Premium / Pro kredi durumu okunamadı: $error\n$stackTrace');
-      return true;
-    }
-  }
-
-  /// Premium Filtreli İndirme Tetikleyicisi
+  /// Rewarded-ad download callback.
   ///
-  /// - `isPremium == true` ise: AdMob'u tamamen bypass ederek doğrudan `onRewardEarned` callback'ini çağırır.
-  /// - `isPremium == false` ise: Ödüllü reklamı gösterir. Kullanıcı reklamı sonuna kadar izlediğinde
-  ///   (`onUserEarnedReward`), indirmeyi başlatır.
+  /// - AdShield aktifse reklamı atlayıp indirmeyi sürdürür.
+  /// - Aksi hâlde ödüllü reklam tamamlandığında indirmeyi başlatır.
   /// - Test ortamlarında ve web platformunda indirmeyi doğrudan güvenle çalıştırır.
   bool disableAdsForTesting = false;
 
@@ -810,15 +725,9 @@ class AdmobService {
       return;
     }
 
-    final isPremium = await checkIsPremium();
-
-    // 1. PREMIUM VEYA TIKLAMA KALKANI BYPASS:
-    // Ücretli abone ise VEYA 1 saatte 3 kez tıklama yaptığı için cihaz 3 saat ceza kalkanındaysa reklamı tamamen atla
     final isShieldBlocked = await AdShieldService.instance.isAdBlocked();
-    if (isPremium || isShieldBlocked) {
-      debugPrint(
-        'AdmobService: ${isPremium ? 'Premium aktif' : 'AdShield kalkanı aktif (3 saat engel)'}. AdMob bypass edildi, indirme başlatılıyor.',
-      );
+    if (isShieldBlocked) {
+      debugPrint('AdmobService: AdShield aktif; indirme reklamsız sürdürülüyor.');
       await onRewardEarned();
       return;
     }
@@ -885,8 +794,7 @@ class AdmobService {
     required FutureOr<void> Function() onRewardEarned,
     VoidCallback? onAdDismissedWithoutReward,
   }) async {
-    if (await checkIsPremium() ||
-        !_isForeground ||
+    if (!_isForeground ||
         _isShowingFullScreenAd ||
         _hasActiveDownloads) {
       await onRewardEarned();
@@ -955,7 +863,6 @@ class AdmobService {
       return true;
     }
 
-    if (await hasActiveSubscription()) return false;
     // Tıklama kalkanı kontrolü: Cihaz kalkan altındaysa kullanıcıyı bekletmeden Pro hak tanı
     if (await AdShieldService.instance.isAdBlocked()) {
       debugPrint('AdmobService: AdShield aktif, Pro sunucu ödülü doğrudan verildi.');
@@ -973,8 +880,7 @@ class AdmobService {
       await gatherConsentIfRequired();
     }
 
-    if (await hasActiveSubscription() ||
-        !_isForeground ||
+    if (!_isForeground ||
         _isShowingFullScreenAd ||
         _hasActiveDownloads) {
       return false;
@@ -1021,8 +927,7 @@ class AdmobService {
     required VoidCallback onRewardEarned,
     VoidCallback? onAdDismissedWithoutReward,
   }) async {
-    if (await hasActiveSubscription() ||
-        !_isForeground ||
+    if (!_isForeground ||
         _isShowingFullScreenAd ||
         _hasActiveDownloads) {
       return false;

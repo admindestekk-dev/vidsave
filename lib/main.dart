@@ -23,7 +23,6 @@ import 'download_notification_service.dart';
 import 'download_platforms.dart';
 import 'downloads_screen.dart';
 import 'media_downloader.dart';
-import 'purchase_sync_service.dart';
 import 'media_library.dart';
 import 'more_screen.dart';
 import 'music_player.dart';
@@ -34,8 +33,8 @@ import 'video_player_screen.dart';
 import 'auth_gate.dart';
 import 'screens/onboarding_screen.dart';
 import 'screens/in_app_media_browser_screen.dart';
+import 'screens/private_vault_screen.dart';
 import 'remote_config_service.dart';
-import 'subscription_screen.dart';
 import 'welcome_screen.dart';
 import 'home_screen.dart';
 import 'admob_banner_widget.dart';
@@ -202,7 +201,6 @@ void main() async {
     unawaited(DownloadNotificationService.instance.initialize().catchError((e) {
       debugPrint('DownloadNotificationService init hatası: $e');
     }));
-    unawaited(PurchaseSyncService.instance.startBackgroundSync());
     unawaited(StorageService.getItems().catchError((e) {
       debugPrint('StorageService init hatası: $e');
       return <DownloadItemModel>[];
@@ -342,7 +340,6 @@ class VidSaveHomePage extends StatefulWidget {
     this.musicPlayerFactory,
     this.musicSourceResolver,
     this.promptExternalOverlayOnStartup = false,
-    this.showPremiumBanner = true,
   });
 
   final MediaLibrary? library;
@@ -353,7 +350,6 @@ class VidSaveHomePage extends StatefulWidget {
   final MediaResolver? mediaResolver;
   final MediaDownloader? mediaDownloader;
   final BackendSettingsStore? backendSettingsStore;
-  final bool showPremiumBanner;
 
   @override
   State<VidSaveHomePage> createState() => _VidSaveHomePageState();
@@ -364,8 +360,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
   int _selectedIndex = 1;
   bool _isCheckingClipboard = false;
   bool _isClipboardPromptShowing = false;
-  final GlobalKey<InAppMediaBrowserScreenState> _browserKey =
-      GlobalKey<InAppMediaBrowserScreenState>();
+  bool _vaultTabInitialized = false;
   late final MediaLibrary _library =
       widget.library ?? PhotoManagerMediaLibrary();
   late final BackendSettingsStore _backendSettingsStore =
@@ -480,18 +475,11 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
       url ??= await ClipboardAutoDownloadService.checkClipboardForDownloadUrl();
 
       if ((url != null || openDownloadFromOverlay) && mounted) {
-        if (_selectedIndex == 0) {
-          final browser = _browserKey.currentState;
-          if (browser != null) {
-            await browser.triggerDownloadForUrl(url);
-          }
-        } else {
-          await _showClipboardPrompt(
-            url,
-            allowUrlInput: openDownloadFromOverlay,
-            returnToSourceApp: openDownloadFromOverlay,
-          );
-        }
+        await _showClipboardPrompt(
+          url,
+          allowUrlInput: openDownloadFromOverlay,
+          returnToSourceApp: openDownloadFromOverlay,
+        );
       }
     } catch (error) {
       if (!mounted) return;
@@ -650,20 +638,23 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
 
   void _onDestinationSelected(int index) {
     setState(() {
+      if (index == _vaultIndex) _vaultTabInitialized = true;
       _selectedIndex = index;
     });
   }
 
-  void _onBottomNavigationTap(int index) {
-    if (index == 0) {
-      Navigator.push(
-        context,
-        MaterialPageRoute<void>(builder: (_) => const SubscriptionScreen()),
-      );
-      return;
-    }
-    _onDestinationSelected(index);
+  void _openBrowser() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const InAppMediaBrowserScreen(
+          showDownloadButton: true,
+          watchClipboard: false,
+        ),
+      ),
+    );
   }
+
+  static const int _vaultIndex = 0;
 
   /// The tab the app starts on; the back button returns here before exiting.
   static const int _homeIndex = 1;
@@ -676,11 +667,6 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
   /// already there.
   Future<void> _handlePop(bool didPop, Object? result) async {
     if (didPop) return;
-    if (_selectedIndex == 0) {
-      final handled =
-          await _browserKey.currentState?.handleBackAction() ?? false;
-      if (handled) return;
-    }
     if (_selectedIndex != _homeIndex) {
       _onDestinationSelected(_homeIndex);
       return;
@@ -734,16 +720,12 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
       body: IndexedStack(
         index: _selectedIndex,
         children: [
-          InAppMediaBrowserScreen(
-            key: _browserKey,
-            showDownloadButton: true,
-            watchClipboard: false,
-            onCloseTab: () => _onDestinationSelected(_homeIndex),
-          ),
+          _vaultTabInitialized
+              ? const PrivateVaultScreen()
+              : const SizedBox.shrink(),
           _DownloadPage(
             resolver: _mediaResolver,
             downloader: _mediaDownloader,
-            showPremiumBanner: widget.showPremiumBanner,
             musicPlayerFactory: widget.musicPlayerFactory,
             videoPlayerControllerFactory: widget.videoPlayerControllerFactory,
           ),
@@ -754,9 +736,9 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
           MoreScreen(
             store: _backendSettingsStore,
             resolver: _backendResolver,
+            onOpenBrowser: _openBrowser,
             promptExternalOverlayOnStartup:
                 widget.promptExternalOverlayOnStartup,
-            onPremiumActivated: () => _onDestinationSelected(_homeIndex),
           ),
         ],
       ),
@@ -764,9 +746,9 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
         builder: (context, constraints) {
           final items = [
             BottomNavigationBarItem(
-              icon: const Icon(Icons.block_outlined),
-              activeIcon: const Icon(Icons.block_rounded),
-              label: l10n.text('nav_disable_ads'),
+              icon: const Icon(Icons.lock_outline_rounded),
+              activeIcon: const Icon(Icons.lock_rounded),
+              label: l10n.text('private_vault'),
             ),
             BottomNavigationBarItem(
               icon: const Icon(Icons.download_outlined),
@@ -802,7 +784,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
               : 12.0;
           return BottomNavigationBar(
             currentIndex: _selectedIndex,
-            onTap: _onBottomNavigationTap,
+            onTap: _onDestinationSelected,
             type: BottomNavigationBarType.fixed,
             selectedItemColor: Theme.of(context).primaryColor,
             unselectedItemColor: const Color(0xFF87949D),
@@ -828,14 +810,12 @@ class _DownloadPage extends StatefulWidget {
   const _DownloadPage({
     required this.resolver,
     required this.downloader,
-    this.showPremiumBanner = true,
     this.musicPlayerFactory,
     this.videoPlayerControllerFactory,
   });
 
   final MediaResolver resolver;
   final MediaDownloader downloader;
-  final bool showPremiumBanner;
   final AudioPlayerFactory? musicPlayerFactory;
   final VideoPlayerControllerFactory? videoPlayerControllerFactory;
 
@@ -1026,10 +1006,6 @@ class _DownloadPageState extends State<_DownloadPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (widget.showPremiumBanner) ...[
-              const PremiumBanner(),
-              const SizedBox(height: 14),
-            ],
             const QuickDownloadWindow(),
             // Aktif olarak devam eden indirmeler varsa doğrudan Ana Ekranda canlı göster
             ValueListenableBuilder<List<ActiveDownloadTask>>(
@@ -2516,7 +2492,7 @@ class _PlatformSearchDownloadModalState
   Future<void> _startDownloadMusicItem(SearchResultItem item) async {
     if (checkAndShowYouTubeRestriction(context, item.url)) return;
 
-    // Ödüllü reklam filtresi: isPremium == true ise bypass eder, false ise reklam izletir
+    // Apply the shared rewarded-ad policy before downloading a search result.
     await AdmobService.instance.showRewardedAdOrBypass(
       onRewardEarned: () async {
         await _executeDownloadMusicItem(item);
