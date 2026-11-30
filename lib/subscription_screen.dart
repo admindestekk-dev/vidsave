@@ -98,6 +98,8 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   bool _isAvailable = false;
   bool _loading = false;
   bool _isPremiumActive = false;
+  bool _restoringAlreadyOwned = false;
+  bool _automaticRestoreAttempted = false;
   String? _receiptMessage;
   ProductDetails? _monthlyProduct;
 
@@ -203,18 +205,63 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
 
   bool _isTurkish(BuildContext context) => _getLanguageCode(context) == 'tr';
 
+  bool _isAlreadyOwnedError(Object? error) {
+    final String description;
+    if (error is IAPError) {
+      description = '${error.code} ${error.message} ${error.details}';
+    } else if (error is PlatformException) {
+      description = '${error.code} ${error.message} ${error.details}';
+    } else {
+      return false;
+    }
+    final normalized = description.toLowerCase().replaceAll(
+      RegExp(r'[^a-z0-9]'),
+      '',
+    );
+    return normalized.contains('itemalreadyowned') ||
+        normalized.contains('developererror');
+  }
+
+  Future<void> _restoreAlreadyOwnedPurchase() async {
+    if (!mounted) return;
+    _restoringAlreadyOwned = true;
+    _automaticRestoreAttempted = true;
+    setState(() => _loading = false);
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          _isTurkish(context)
+              ? 'Zaten aktif aboneliğiniz bulunuyor'
+              : 'You already have an active subscription',
+        ),
+      ),
+    );
+    try {
+      await _restorePurchases(automatic: true);
+    } finally {
+      _restoringAlreadyOwned = false;
+    }
+  }
+
   /// In-App Purchase akışından gelen satın alma durumlarını işler
   Future<void> _listenToPurchaseUpdated(
     List<PurchaseDetails> purchaseDetailsList,
   ) async {
     for (final purchaseDetails in purchaseDetailsList) {
-      var shouldCompletePurchase =
-          purchaseDetails.status == PurchaseStatus.error;
+      final shouldCompletePurchase =
+          purchaseDetails.status == PurchaseStatus.error ||
+          purchaseDetails.status == PurchaseStatus.purchased ||
+          purchaseDetails.status == PurchaseStatus.restored;
       try {
         if (purchaseDetails.status == PurchaseStatus.pending) {
           if (mounted) setState(() => _loading = true);
         } else if (purchaseDetails.status == PurchaseStatus.error) {
-          if (mounted) {
+          if (!_automaticRestoreAttempted &&
+              _isAlreadyOwnedError(purchaseDetails.error)) {
+            await _restoreAlreadyOwnedPurchase();
+          } else if (mounted) {
             setState(() => _loading = false);
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -228,9 +275,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           }
         } else if (purchaseDetails.status == PurchaseStatus.purchased ||
             purchaseDetails.status == PurchaseStatus.restored) {
-          shouldCompletePurchase = await _verifyPurchaseOnBackend(
-            purchaseDetails,
-          );
+          await _verifyPurchaseOnBackend(purchaseDetails);
         }
       } catch (error, stackTrace) {
         debugPrint('Satın alma akışı işlenemedi: $error\n$stackTrace');
@@ -241,6 +286,18 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
             await _inAppPurchase.completePurchase(purchaseDetails);
           } catch (error, stackTrace) {
             debugPrint('Satın alma tamamlanamadı: $error\n$stackTrace');
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    _isTurkish(context)
+                        ? 'Satın alma Google Play tarafından onaylanamadı.'
+                        : 'The purchase could not be acknowledged by Google Play.',
+                  ),
+                  backgroundColor: Colors.redAccent,
+                ),
+              );
+            }
           }
         }
       }
@@ -404,12 +461,30 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       _loading = true;
       _receiptMessage = null;
     });
+    _automaticRestoreAttempted = false;
 
     try {
       final purchaseParam = PurchaseParam(productDetails: product);
-      await _inAppPurchase.buyNonConsumable(purchaseParam: purchaseParam);
+      final started = await _inAppPurchase.buyNonConsumable(
+        purchaseParam: purchaseParam,
+      );
+      if (!started && mounted && _loading && !_restoringAlreadyOwned) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _isTurkish(context)
+                  ? 'Google Play ödeme akışı başlatılamadı.'
+                  : 'Google Play purchase could not be started.',
+            ),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
     } catch (e) {
-      if (mounted) {
+      if (!_automaticRestoreAttempted && _isAlreadyOwnedError(e)) {
+        await _restoreAlreadyOwnedPurchase();
+      } else if (mounted) {
         setState(() => _loading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -421,8 +496,8 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     }
   }
 
-  Future<void> _restorePurchases() async {
-    if (_loading || !_isAvailable) return;
+  Future<void> _restorePurchases({bool automatic = false}) async {
+    if (!automatic && (_loading || !_isAvailable)) return;
     setState(() => _loading = true);
     try {
       await _inAppPurchase.restorePurchases();

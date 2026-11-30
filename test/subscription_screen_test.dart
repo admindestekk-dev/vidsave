@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -50,14 +51,17 @@ class _FakeInAppPurchase extends Fake implements InAppPurchase {
   _FakeInAppPurchase({
     this.price = '9,99 TL',
     this.hasProduct = true,
+    this.buyError,
   });
 
   final String price;
   final bool hasProduct;
+  final PlatformException? buyError;
   final purchaseStreamController =
       StreamController<List<PurchaseDetails>>.broadcast();
   bool buyNonConsumableCalled = false;
   bool restorePurchasesCalled = false;
+  int restorePurchasesCount = 0;
   bool completePurchaseCalled = false;
 
   @override
@@ -91,6 +95,7 @@ class _FakeInAppPurchase extends Fake implements InAppPurchase {
   @override
   Future<bool> buyNonConsumable({required PurchaseParam purchaseParam}) async {
     buyNonConsumableCalled = true;
+    if (buyError != null) throw buyError!;
     purchaseStreamController.add([
       PurchaseDetails(
         purchaseID: 'google_order_12345',
@@ -115,7 +120,28 @@ class _FakeInAppPurchase extends Fake implements InAppPurchase {
   @override
   Future<void> restorePurchases({String? applicationUserName}) async {
     restorePurchasesCalled = true;
+    restorePurchasesCount++;
   }
+}
+
+PurchaseDetails _purchaseDetails(
+  PurchaseStatus status, {
+  bool pendingCompletePurchase = false,
+  IAPError? error,
+}) {
+  return PurchaseDetails(
+    purchaseID: 'google_order_12345',
+    productID: SubscriptionScreen.productId,
+    verificationData: PurchaseVerificationData(
+      localVerificationData: 'test_local_data',
+      serverVerificationData: 'test_google_play_token_xyz',
+      source: 'google_play',
+    ),
+    transactionDate: null,
+    status: status,
+  )
+    ..pendingCompletePurchase = pendingCompletePurchase
+    ..error = error;
 }
 
 AuthService _testAuthService(http.Client client) =>
@@ -391,7 +417,149 @@ void main() {
 
     expect(await SubscriptionScreen.readPremiumStatus(), isFalse);
     expect(find.textContaining('Satın alma doğrulanamadı'), findsOneWidget);
-    expect(fakeIap.completePurchaseCalled, isFalse);
+    expect(fakeIap.completePurchaseCalled, isTrue);
+    await fakeIap.purchaseStreamController.close();
+  });
+
+  for (final pending in [true, false]) {
+    testWidgets('restored purchase verifies and acknowledges only when pending: $pending', (
+      tester,
+    ) async {
+      final fakeIap = _FakeInAppPurchase();
+      final client = MockClient((_) async => http.Response(
+        jsonEncode({'verified': true, 'premiumUntil': '2099-11-18T12:00:00Z'}),
+        200,
+      ));
+      await tester.pumpWidget(_buildTestApp(
+        locale: const Locale('tr'),
+        home: SubscriptionScreen(
+          inAppPurchase: fakeIap,
+          store: _SettingsStore(),
+          httpClient: client,
+          authService: _testAuthService(client),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      fakeIap.purchaseStreamController.add([
+        _purchaseDetails(
+          PurchaseStatus.restored,
+          pendingCompletePurchase: pending,
+        ),
+      ]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(await SubscriptionScreen.readPremiumStatus(), isTrue);
+      expect(fakeIap.completePurchaseCalled, pending);
+      await fakeIap.purchaseStreamController.close();
+    });
+  }
+
+  testWidgets('failed restored purchase verification still acknowledges Play', (
+    tester,
+  ) async {
+    final fakeIap = _FakeInAppPurchase();
+    final client = MockClient((_) async => http.Response('{}', 503));
+    await tester.pumpWidget(_buildTestApp(
+      locale: const Locale('tr'),
+      home: SubscriptionScreen(
+        inAppPurchase: fakeIap,
+        store: _SettingsStore(),
+        httpClient: client,
+        authService: _testAuthService(client),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    fakeIap.purchaseStreamController.add([
+      _purchaseDetails(PurchaseStatus.restored, pendingCompletePurchase: true),
+    ]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(await SubscriptionScreen.readPremiumStatus(), isFalse);
+    expect(fakeIap.completePurchaseCalled, isTrue);
+    await fakeIap.purchaseStreamController.close();
+  });
+
+  for (final response in ['BillingResponse.itemAlreadyOwned', 'BillingResponse.developerError']) {
+    testWidgets('owned billing error restores purchases: $response', (tester) async {
+      final fakeIap = _FakeInAppPurchase();
+      final client = MockClient((_) async => http.Response(
+        jsonEncode({'verified': true, 'premiumUntil': '2099-11-18T12:00:00Z'}),
+        200,
+      ));
+      await tester.pumpWidget(_buildTestApp(
+        locale: const Locale('tr'),
+        home: SubscriptionScreen(
+          inAppPurchase: fakeIap,
+          store: _SettingsStore(),
+          httpClient: client,
+          authService: _testAuthService(client),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      fakeIap.purchaseStreamController.add([
+        _purchaseDetails(
+          PurchaseStatus.error,
+          error: IAPError(source: 'google_play', code: 'purchase_error', message: response),
+        ),
+      ]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(fakeIap.restorePurchasesCalled, isTrue);
+      expect(find.text('Zaten aktif aboneliğiniz bulunuyor'), findsOneWidget);
+
+      fakeIap.purchaseStreamController.add([
+        _purchaseDetails(PurchaseStatus.restored, pendingCompletePurchase: true),
+      ]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(await SubscriptionScreen.readPremiumStatus(), isTrue);
+      expect(fakeIap.completePurchaseCalled, isTrue);
+      await fakeIap.purchaseStreamController.close();
+    });
+  }
+
+  testWidgets('owned platform exception restores purchases', (tester) async {
+    final fakeIap = _FakeInAppPurchase(
+      buyError: PlatformException(code: 'item_already_owned'),
+    );
+    await tester.pumpWidget(_buildTestApp(
+      locale: const Locale('tr'),
+      home: SubscriptionScreen(inAppPurchase: fakeIap),
+    ));
+    await tester.pumpAndSettle();
+    final button = find.text('9,99 TL / Ay - Abone Ol');
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(fakeIap.restorePurchasesCalled, isTrue);
+    expect(find.text('Zaten aktif aboneliğiniz bulunuyor'), findsOneWidget);
+    await fakeIap.purchaseStreamController.close();
+  });
+
+  testWidgets('repeated owned error does not start a restore loop', (tester) async {
+    final fakeIap = _FakeInAppPurchase();
+    await tester.pumpWidget(_buildTestApp(
+      locale: const Locale('tr'),
+      home: SubscriptionScreen(inAppPurchase: fakeIap),
+    ));
+    await tester.pumpAndSettle();
+    final error = IAPError(
+      source: 'google_play',
+      code: 'purchase_error',
+      message: 'BillingResponse.developerError',
+    );
+    fakeIap.purchaseStreamController.add([
+      _purchaseDetails(PurchaseStatus.error, error: error),
+    ]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    fakeIap.purchaseStreamController.add([
+      _purchaseDetails(PurchaseStatus.error, error: error),
+    ]);
+    await tester.pump();
+    expect(fakeIap.restorePurchasesCount, 1);
     await fakeIap.purchaseStreamController.close();
   });
 
