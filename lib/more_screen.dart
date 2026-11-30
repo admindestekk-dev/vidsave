@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:in_app_review/in_app_review.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -127,6 +128,15 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
     });
 
     try {
+      if (enabled &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android) {
+        final notificationPermission = await Permission.notification.status;
+        if (!notificationPermission.isGranted) {
+          await Permission.notification.request();
+        }
+      }
+
       final status = await ExternalAppDownloadOverlay.getStatus();
       if (!enabled) {
         _enableOverlayAfterPermissions = false;

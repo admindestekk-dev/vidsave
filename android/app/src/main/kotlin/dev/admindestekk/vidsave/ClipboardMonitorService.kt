@@ -4,6 +4,7 @@ import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
@@ -23,6 +24,8 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -45,7 +48,7 @@ object ExternalAppOverlayPermissions {
     }
 }
 
-class ExternalAppDownloadOverlayService : Service() {
+class ClipboardMonitorService : Service() {
     companion object {
         const val PREFERENCES = "external_app_download_overlay"
         const val ENABLED_KEY = "enabled"
@@ -61,7 +64,9 @@ class ExternalAppDownloadOverlayService : Service() {
         const val LAST_DOWNLOADED_URL_KEY = "last_downloaded_url"
 
         const val NOTIFICATION_CHANNEL = "vidsave_external_overlay"
-        private const val NOTIFICATION_ID = 8431
+        private const val LINK_NOTIFICATION_CHANNEL = "vidsave_clipboard_link"
+        private const val NOTIFICATION_ID = 101
+        private const val LINK_NOTIFICATION_ID = 102
         private const val POLL_INTERVAL_MS = 900L
 
         private val NON_CONTENT_PACKAGES = setOf(
@@ -130,12 +135,12 @@ class ExternalAppDownloadOverlayService : Service() {
                 return
             }
 
-            if (!ExternalAppOverlayPermissions.canDrawOverlays(this@ExternalAppDownloadOverlayService)) {
+            if (!ExternalAppOverlayPermissions.canDrawOverlays(this@ClipboardMonitorService)) {
                 stopSelf()
                 return
             }
 
-            val hasUsage = ExternalAppOverlayPermissions.hasUsageAccess(this@ExternalAppDownloadOverlayService)
+            val hasUsage = ExternalAppOverlayPermissions.hasUsageAccess(this@ClipboardMonitorService)
             val shouldShow = if (isAppInForeground) {
                 // VidSave uygulaması açıkken asla ekranda İNDİR butonu gösterme
                 false
@@ -172,6 +177,9 @@ class ExternalAppDownloadOverlayService : Service() {
                 val lastDownloaded = prefs.getString(LAST_DOWNLOADED_URL_KEY, null)
                 if (!url.isNullOrBlank() && url != lastDownloaded) {
                     highlightNewLinkReady()
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                        showClipboardDownloadNotification(url)
+                    }
                     showFormatSelectionCard(url)
                 }
             }
@@ -270,6 +278,7 @@ class ExternalAppDownloadOverlayService : Service() {
             clipboardListener?.let { clipManager?.removePrimaryClipChangedListener(it) }
         } catch (_: Exception) {}
         removeOverlay()
+        NotificationManagerCompat.from(this).cancel(LINK_NOTIFICATION_ID)
         super.onDestroy()
     }
 
@@ -864,14 +873,25 @@ class ExternalAppDownloadOverlayService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val channel = NotificationChannel(
-            NOTIFICATION_CHANNEL,
-            "VidSave uygulama üstü indirme seçenekleri",
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = "Diğer uygulamalarda bağlantı kopyalandığında indirme seçeneklerini gösterir."
-        }
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(
+                NOTIFICATION_CHANNEL,
+                "VidSave uygulama üstü indirme seçenekleri",
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "Diğer uygulamalarda indirme seçeneklerini gösterir."
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                LINK_NOTIFICATION_CHANNEL,
+                "Panodaki bağlantı",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "Kopyalanan bağlantı için indirme kısayolu."
+            },
+        )
     }
 
     private fun startForegroundCompat(notificationId: Int, notification: Notification) {
@@ -892,20 +912,67 @@ class ExternalAppDownloadOverlayService : Service() {
     }
 
     private fun buildNotification(): Notification {
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, NOTIFICATION_CHANNEL)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        }
-        return builder
+        val openDownload = createDownloadPendingIntent(null)
+        val builder = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification_download)
             .setContentTitle("VidSave otomatik indirme seçenekleri etkin")
-            .setContentText("Bağlantı kopyalandığında indirme formatı doğrudan belirir.")
+            .setContentText("Bağlantı kopyalandığında indirme seçenekleri hazır.")
             .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(openDownload)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.addAction(
+                R.drawable.ic_notification_download,
+                "Panodaki Linki İndir",
+                openDownload,
+            )
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(
+                NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE,
+            )
+        }
+        return builder.build()
+    }
+
+    private fun createDownloadPendingIntent(url: String?): PendingIntent {
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+            ?: Intent(this, MainActivity::class.java)
+        launchIntent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP,
+        )
+        launchIntent.putExtra(EXTRA_OPEN_DOWNLOAD, true)
+        if (!url.isNullOrBlank()) {
+            launchIntent.putExtra(EXTRA_PENDING_URL, url)
+        }
+        return PendingIntent.getActivity(
+            this,
+            url?.hashCode() ?: 0,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun showClipboardDownloadNotification(url: String) {
+        val notification = NotificationCompat.Builder(this, LINK_NOTIFICATION_CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification_download)
+            .setContentTitle("Video bağlantısı hazır")
+            .setContentText("Videoyu indirmek için dokunun.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setAutoCancel(true)
+            .setContentIntent(createDownloadPendingIntent(url))
+            .addAction(
+                R.drawable.ic_notification_download,
+                "Videoyu İndir",
+                createDownloadPendingIntent(url),
+            )
             .build()
+        NotificationManagerCompat.from(this).notify(LINK_NOTIFICATION_ID, notification)
     }
 }
+
+typealias ExternalAppDownloadOverlayService = ClipboardMonitorService
