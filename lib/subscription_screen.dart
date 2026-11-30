@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:in_app_purchase/in_app_purchase.dart';
+import 'package:in_app_purchase_android/in_app_purchase_android.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -205,6 +206,24 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
 
   bool _isTurkish(BuildContext context) => _getLanguageCode(context) == 'tr';
 
+  String _describeError(Object? error) {
+    if (error is IAPError) {
+      debugPrint(
+        'IAPError code=${error.code} message=${error.message} '
+        'details=${error.details}',
+      );
+      return '[${error.code}] ${error.message}';
+    }
+    if (error is PlatformException) {
+      debugPrint(
+        'PlatformException code=${error.code} message=${error.message} '
+        'details=${error.details}',
+      );
+      return '[${error.code}] ${error.message}';
+    }
+    return '$error';
+  }
+
   bool _isAlreadyOwnedError(Object? error) {
     final String description;
     if (error is IAPError) {
@@ -266,8 +285,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(
-                  purchaseDetails.error?.message ??
-                      'Ödeme iptal edildi veya başarısız oldu.',
+                  purchaseDetails.error != null
+                      ? _describeError(purchaseDetails.error)
+                      : 'Ödeme iptal edildi veya başarısız oldu.',
                 ),
                 backgroundColor: Colors.redAccent,
               ),
@@ -464,7 +484,28 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     _automaticRestoreAttempted = false;
 
     try {
-      final purchaseParam = PurchaseParam(productDetails: product);
+      final PurchaseParam purchaseParam;
+      if (product is GooglePlayProductDetails) {
+        final offerToken = product.offerToken;
+        debugPrint(
+          'Billing: product=${product.id} subscriptionIndex='
+          '${product.subscriptionIndex} offerToken=$offerToken',
+        );
+        if (offerToken == null || offerToken.isEmpty) {
+          throw PlatformException(
+            code: 'missing_offer_token',
+            message:
+                'No valid subscription offer found for ${product.id}. '
+                'Check the base plan/offer is active in Play Console.',
+          );
+        }
+        purchaseParam = GooglePlayPurchaseParam(
+          productDetails: product,
+          offerToken: offerToken,
+        );
+      } else {
+        purchaseParam = PurchaseParam(productDetails: product);
+      }
       final started = await _inAppPurchase.buyNonConsumable(
         purchaseParam: purchaseParam,
       );
@@ -482,13 +523,16 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
         );
       }
     } catch (e) {
+      debugPrint('Billing purchase start failed: ${_describeError(e)}');
       if (!_automaticRestoreAttempted && _isAlreadyOwnedError(e)) {
         await _restoreAlreadyOwnedPurchase();
       } else if (mounted) {
         setState(() => _loading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Google Play ödeme akışı başlatılamadı: $e'),
+            content: Text(
+              'Google Play ödeme akışı başlatılamadı: ${_describeError(e)}',
+            ),
             backgroundColor: Colors.redAccent,
           ),
         );
