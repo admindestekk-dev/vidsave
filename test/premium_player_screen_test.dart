@@ -45,6 +45,45 @@ void main() {
     expect(player.isPlaying, isFalse);
     expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
 
+    await tester.tap(find.byKey(const Key('premium_player_play_pause')));
+    await tester.pump();
+    expect(player.isPlaying, isTrue);
+    expect(player.resumeCount, 2);
+    expect(player.sourceCount, 1);
+    expect(player.lastSeek, const Duration(seconds: 15));
+    expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+
+    player.isPlaying = false;
+    await tester.tap(find.byKey(const Key('premium_player_play_pause')));
+    await tester.pump();
+    expect(player.isPlaying, isTrue);
+    expect(player.resumeCount, 3);
+    expect(player.pauseCount, 1);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('audio playback failure is reported without changing the icon', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('premium_audio_error_');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final audioFile = File(
+      '${directory.path}${Platform.pathSeparator}track.mp3',
+    )..writeAsBytesSync([1, 2, 3]);
+    final player = _FakeMusicPlayer()..failPause = true;
+    await tester.pumpWidget(MaterialApp(
+      home: PremiumPlayerScreen(
+        file: audioFile,
+        audioPlayerFactory: (_) => player,
+      ),
+    ));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('premium_player_play_pause')));
+    await tester.pump();
+    expect(player.isPlaying, isTrue);
+    expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+    expect(find.text('Oynatma işlemi başarısız oldu.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -124,6 +163,10 @@ class _FakeMusicPlayer implements MusicPlayerController {
   final StreamController<void> _complete = StreamController<void>.broadcast();
   Duration? lastSeek;
   bool isPlaying = false;
+  bool failPause = false;
+  int sourceCount = 0;
+  int resumeCount = 0;
+  int pauseCount = 0;
 
   @override
   PlayerState get state => isPlaying ? PlayerState.playing : PlayerState.paused;
@@ -141,17 +184,21 @@ class _FakeMusicPlayer implements MusicPlayerController {
   Future<void> setReleaseMode(ReleaseMode releaseMode) async {}
   @override
   Future<void> setSource(Source source) async {
+    sourceCount++;
     _duration.add(const Duration(minutes: 2));
   }
 
   @override
   Future<void> resume() async {
+    resumeCount++;
     isPlaying = true;
     _state.add(PlayerState.playing);
   }
 
   @override
   Future<void> pause() async {
+    pauseCount++;
+    if (failPause) throw StateError('pause failed');
     isPlaying = false;
     _state.add(PlayerState.paused);
   }

@@ -70,8 +70,7 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
   Object? _error;
 
   bool get _isPlaying => _isAudio
-      ? (_audioState == PlayerState.playing ||
-          (_audioPlayer?.state == PlayerState.playing))
+      ? _audioState == PlayerState.playing
       : (_videoController?.value.isPlaying ?? false);
 
   @override
@@ -145,6 +144,7 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
         widget.audioPlayerFactory?.call(audioAsset) ??
         createMusicPlayerController();
     _audioPlayer = player;
+    _audioState = player.state;
     _audioStateSubscription = player.onPlayerStateChanged.listen((state) {
       if (!mounted) return;
       setState(() => _audioState = state);
@@ -199,11 +199,7 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
         setState(() => _audioDuration = initialDuration);
       }
     } catch (_) {}
-    if (mounted) {
-      setState(() => _audioState = PlayerState.playing);
-    }
     await player.resume();
-    _updateWaveAnimation(PlayerState.playing);
   }
 
   void _updateWaveAnimation(PlayerState state) {
@@ -315,32 +311,10 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
       if (_isAudio) {
         final player = _audioPlayer;
         if (player == null) return;
-        final isCurrentlyPlaying = _audioState == PlayerState.playing ||
-            player.state == PlayerState.playing ||
-            _waveAnimation.isAnimating;
-
-        if (isCurrentlyPlaying) {
-          if (mounted) {
-            setState(() => _audioState = PlayerState.paused);
-            _updateWaveAnimation(PlayerState.paused);
-          }
-          await player.pause();
-          try {
-            final currentPos = await player.getCurrentPosition();
-            if (mounted && currentPos != null && currentPos > Duration.zero) {
-              setState(() => _audioPosition = currentPos);
-            }
-          } catch (_) {}
-        } else {
-          if (_audioState == PlayerState.completed) {
-            await player.seek(Duration.zero);
-            if (mounted) setState(() => _audioPosition = Duration.zero);
-          }
-          if (mounted) {
-            setState(() => _audioState = PlayerState.playing);
-            _updateWaveAnimation(PlayerState.playing);
-          }
-          await player.resume();
+        final wasCompleted = player.state == PlayerState.completed;
+        await toggleMusicPlayback(player);
+        if (wasCompleted && mounted) {
+          setState(() => _audioPosition = Duration.zero);
         }
         return;
       }
@@ -351,6 +325,16 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
         await controller.pause();
       } else {
         await controller.play();
+      }
+    } catch (error, stackTrace) {
+      debugPrint('[VidSave Oynatıcı] Oynatma hatası: $error\n$stackTrace');
+      if (mounted) {
+        final player = _audioPlayer;
+        if (_isAudio && player != null) {
+          setState(() => _audioState = player.state);
+          _updateWaveAnimation(player.state);
+        }
+        _showMessage('Oynatma işlemi başarısız oldu.');
       }
     } finally {
       _isPlaybackCommandPending = false;

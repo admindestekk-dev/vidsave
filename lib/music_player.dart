@@ -103,22 +103,10 @@ class _AudioplayersMusicController implements MusicPlayerController {
   Future<void> setSource(Source source) => _player.setSource(source);
 
   @override
-  Future<void> resume() async {
-    try {
-      await _player.resume();
-    } catch (e) {
-      debugPrint('AudioPlayer resume error: $e');
-    }
-  }
+  Future<void> resume() => _player.resume();
 
   @override
-  Future<void> pause() async {
-    try {
-      await _player.pause();
-    } catch (e) {
-      debugPrint('AudioPlayer pause error: $e');
-    }
-  }
+  Future<void> pause() => _player.pause();
 
   @override
   Future<void> seek(Duration position) => _player.seek(position);
@@ -189,6 +177,16 @@ MusicPlayerController _defaultAudioPlayerFactory(AssetEntity asset) =>
 
 MusicPlayerController createMusicPlayerController() =>
     _AudioplayersMusicController();
+
+Future<void> toggleMusicPlayback(MusicPlayerController player) async {
+  final state = player.state;
+  if (state == PlayerState.playing) {
+    await player.pause();
+  } else {
+    if (state == PlayerState.completed) await player.seek(Duration.zero);
+    await player.resume();
+  }
+}
 
 Future<Source> _defaultAudioSourceResolver(AssetEntity asset) async {
   final origin = await asset.originFile;
@@ -306,11 +304,10 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
         throw StateError('Oynatılacak müzik bulunamadı.');
       }
       if (!mounted) return;
-      setState(() => _isLoading = false);
       if (widget.autoStart && widget.player == null) {
-        if (mounted) setState(() => _playerState = PlayerState.playing);
         await _player?.resume();
       }
+      if (mounted) setState(() => _isLoading = false);
     } catch (error, stackTrace) {
       FlutterError.reportError(
         FlutterErrorDetails(
@@ -331,6 +328,7 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
   }
 
   Future<void> _subscribe(MusicPlayerController player) async {
+    _playerState = player.state;
     _stateSub = player.onPlayerStateChanged.listen((state) {
       if (!mounted) return;
       setState(() {
@@ -382,41 +380,25 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
     _duration = await player.getDuration() ?? _duration;
   }
 
-  bool get _isPlaying =>
-      _playerState == PlayerState.playing || _player?.state == PlayerState.playing;
+  bool get _isPlaying => _playerState == PlayerState.playing;
 
   Future<void> _togglePlayPause() async {
     final player = _player;
     if (player == null || _isPlaybackCommandPending) return;
     _isPlaybackCommandPending = true;
     try {
-      final isCurrentlyPlaying = _playerState == PlayerState.playing ||
-          player.state == PlayerState.playing;
-
-      if (isCurrentlyPlaying) {
-        if (mounted) setState(() => _playerState = PlayerState.paused);
-        await player.pause();
-        try {
-          final currentPos = await player.getCurrentPosition();
-          if (mounted && currentPos != null && currentPos > Duration.zero) {
-            setState(() => _position = currentPos);
-          }
-        } catch (_) {}
-        return;
-      }
-      if (_playerState == PlayerState.completed) {
-        await player.seek(Duration.zero);
+      final wasCompleted = player.state == PlayerState.completed;
+      await toggleMusicPlayback(player);
+      if (wasCompleted) {
         if (mounted) setState(() => _position = Duration.zero);
       }
-      if (mounted) setState(() => _playerState = PlayerState.playing);
-      await player.resume();
-    } catch (_) {
-      // Olası platform istisnasında gerçek durumu tekrar kontrol et
+    } catch (error, stackTrace) {
+      debugPrint('MusicPlayer playback error: $error\n$stackTrace');
       if (mounted) {
-        final currentPos = await player.getCurrentPosition();
-        if (currentPos != null) {
-          setState(() => _position = currentPos);
-        }
+        setState(() => _playerState = player.state);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Oynatma işlemi başarısız oldu.')),
+        );
       }
     } finally {
       _isPlaybackCommandPending = false;
@@ -687,7 +669,7 @@ class _MusicPlayerScreenState extends State<MusicPlayerScreen> {
 
   Widget _buildControls() {
     final isPlaying = _isPlaying;
-    final enabled = _player != null && _error == null;
+    final enabled = _player != null && _error == null && !_isLoading;
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
@@ -867,29 +849,42 @@ class MiniPlayer extends StatelessWidget {
   }
 }
 
-class _MiniPlayPauseButton extends StatelessWidget {
+class _MiniPlayPauseButton extends StatefulWidget {
   const _MiniPlayPauseButton({required this.player});
 
   final MusicPlayerController player;
 
   @override
+  State<_MiniPlayPauseButton> createState() => _MiniPlayPauseButtonState();
+}
+
+class _MiniPlayPauseButtonState extends State<_MiniPlayPauseButton> {
+  bool _isPlaybackCommandPending = false;
+
+  @override
   Widget build(BuildContext context) {
+    final player = widget.player;
     return StreamBuilder<PlayerState>(
       stream: player.onPlayerStateChanged,
       initialData: player.state,
       builder: (context, snapshot) {
         final currentState = snapshot.data ?? player.state;
-        final isPlaying =
-            currentState == PlayerState.playing || player.state == PlayerState.playing;
+        final isPlaying = currentState == PlayerState.playing;
         return IconButton(
           onPressed: () async {
-            if (isPlaying) {
-              await player.pause();
-            } else {
-              if (currentState == PlayerState.completed) {
-                await player.seek(Duration.zero);
+            if (_isPlaybackCommandPending) return;
+            _isPlaybackCommandPending = true;
+            try {
+              await toggleMusicPlayback(player);
+            } catch (error, stackTrace) {
+              debugPrint('MiniPlayer playback error: $error\n$stackTrace');
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Oynatma işlemi başarısız oldu.')),
+                );
               }
-              await player.resume();
+            } finally {
+              _isPlaybackCommandPending = false;
             }
           },
           tooltip: isPlaying ? 'Duraklat' : 'Oynat',

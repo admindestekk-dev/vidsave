@@ -501,6 +501,78 @@ void main() {
     await tester.pump();
     expect(player.isPlaying, isFalse);
     expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Oynat'));
+    await tester.pump();
+    expect(player.isPlaying, isTrue);
+    expect(player.resumeCount, 2);
+    expect(player.sourceCount, 1);
+    expect(player.lastSeek, const Duration(seconds: 10));
+    expect(find.byTooltip('Duraklat'), findsOneWidget);
+  });
+
+  testWidgets('MusicPlayerScreen uses live player state when UI is stale', (
+    tester,
+  ) async {
+    final player = _FakeMusicPlayer();
+    await player.resume();
+    await tester.pumpWidget(
+      MaterialApp(home: MusicPlayerScreen(player: player)),
+    );
+    await tester.pump();
+    expect(find.byTooltip('Duraklat'), findsOneWidget);
+
+    player.isPlaying = false;
+    await tester.tap(find.byTooltip('Duraklat'));
+    await tester.pump();
+    expect(player.isPlaying, isTrue);
+    expect(player.resumeCount, 2);
+    expect(player.pauseCount, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await player.dispose();
+  });
+
+  testWidgets('MiniPlayer button toggles without opening the full player', (
+    tester,
+  ) async {
+    final player = _FakeMusicPlayer();
+    await player.resume();
+    final asset = AssetEntity(
+      id: 'song', typeInt: AssetType.audio.index, width: 0, height: 0,
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: MiniPlayer(
+        asset: asset, player: player, onClose: () {},
+      )),
+    ));
+    await tester.tap(find.byTooltip('Duraklat'));
+    await tester.pump();
+    expect(player.isPlaying, isFalse);
+    expect(find.byTooltip('Oynat'), findsOneWidget);
+    expect(find.byType(MusicPlayerScreen), findsNothing);
+
+    await tester.tap(find.byTooltip('Oynat'));
+    await tester.pump();
+    expect(player.isPlaying, isTrue);
+    expect(player.resumeCount, 2);
+    expect(player.sourceCount, 0);
+    expect(find.byTooltip('Duraklat'), findsOneWidget);
+
+    await player.pause();
+    await tester.pump();
+    expect(find.byTooltip('Oynat'), findsOneWidget);
+    await player.resume();
+    await tester.pump();
+    expect(find.byTooltip('Duraklat'), findsOneWidget);
+
+    player.isPlaying = false;
+    await tester.tap(find.byTooltip('Duraklat'));
+    await tester.pump();
+    expect(player.isPlaying, isTrue);
+    expect(player.resumeCount, 4);
+    expect(player.pauseCount, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await player.dispose();
   });
 
   testWidgets('WelcomeScreen renders guest bypass button and proceeds to app', (
@@ -552,6 +624,8 @@ class _FakeMusicPlayer implements MusicPlayerController {
   Source? source;
   bool isPlaying = false;
   int resumeCount = 0;
+  int pauseCount = 0;
+  int sourceCount = 0;
   Duration? lastSeek;
 
   @override
@@ -574,6 +648,7 @@ class _FakeMusicPlayer implements MusicPlayerController {
 
   @override
   Future<void> setSource(Source source) async {
+    sourceCount++;
     this.source = source;
   }
 
@@ -586,6 +661,7 @@ class _FakeMusicPlayer implements MusicPlayerController {
 
   @override
   Future<void> pause() async {
+    pauseCount++;
     isPlaying = false;
     _stateController.add(PlayerState.paused);
   }
