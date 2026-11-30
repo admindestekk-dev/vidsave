@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:confetti/confetti.dart';
 import 'package:flutter/material.dart';
@@ -14,6 +13,7 @@ import 'auth_service.dart';
 import 'backend_settings.dart';
 import 'locale_service.dart';
 import 'privacy_policy_screen.dart';
+import 'purchase_sync_service.dart';
 import 'l10n/l10n_extension.dart';
 
 /// VidSave Premium Aylık Abonelik Ekranı
@@ -93,7 +93,6 @@ class SubscriptionScreen extends StatefulWidget {
 
 class _SubscriptionScreenState extends State<SubscriptionScreen> {
   late final InAppPurchase _inAppPurchase;
-  StreamSubscription<List<PurchaseDetails>>? _subscription;
   late final ConfettiController _confettiController;
 
   bool _isAvailable = false;
@@ -118,15 +117,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     _inAppPurchase = widget.inAppPurchase ?? InAppPurchase.instance;
 
     // 1. in_app_purchase akış dinleyicisini başlat
-    final purchaseUpdated = _inAppPurchase.purchaseStream;
-    _subscription = purchaseUpdated.listen(
+    PurchaseSyncService.instance.attachUi(
+      _inAppPurchase,
       _listenToPurchaseUpdated,
-      onDone: () {
-        _subscription?.cancel();
-      },
-      onError: (error) {
-        debugPrint('Purchase stream error: $error');
-      },
     );
 
     // 2. Google Play Store ürünlerini ve yerel premium durumunu sorgula
@@ -136,7 +129,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
 
   @override
   void dispose() {
-    _subscription?.cancel();
+    PurchaseSyncService.instance.detachUi(_listenToPurchaseUpdated);
     _confettiController.dispose();
     super.dispose();
   }
@@ -343,80 +336,22 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
 
     final isTurkish = _isTurkish(context);
     final langCode = isTurkish ? 'tr' : 'en';
-    http.Client? ownedClient;
 
     try {
-      final settings =
-          await (widget.store ?? SecureBackendSettingsStore()).load();
-      final baseUrl = settings.isConfigured
-          ? settings.baseUrl
-          : BackendSettings.defaultBaseUrl;
-      final apiKey = settings.apiKey;
-
-      final uri = Uri.parse(baseUrl).resolve('/api/auth/verify-purchase');
-      final client = widget.httpClient ?? (ownedClient = http.Client());
-      final authService = widget.authService ?? AuthService.instance;
-
-      final response = await client
-          .post(
-            uri,
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-              if (apiKey.isNotEmpty) 'X-Api-Key': apiKey,
-              ...await authService.authorizationHeaders(),
-            },
-            body: jsonEncode({
-              'purchaseToken': token,
-              'productId': purchaseDetails.productID,
-              'userId': await authService.userIdForRequests(),
-              'lang': langCode,
-            }),
-          )
-          .timeout(const Duration(seconds: 15));
-
-      Map<String, dynamic> data = {};
-      try {
-        final decoded = jsonDecode(response.body);
-        if (decoded is Map<String, dynamic>) {
-          data = decoded;
-        } else if (decoded is Map) {
-          data = Map<String, dynamic>.from(decoded);
-        }
-      } catch (jsonErr) {
-        debugPrint('Abonelik doğrulama JSON ayrıştırma hatası: $jsonErr');
-      }
-
-      final isSuccess =
-          response.statusCode == 200 &&
-          (data['success'] == true || data['verified'] == true);
-      final premiumUntilValue = data['premiumUntil'] ?? data['premium_until'];
-      final premiumUntil = premiumUntilValue is String
-          ? DateTime.tryParse(premiumUntilValue)
-          : null;
-
-      if (!isSuccess ||
-          premiumUntil == null ||
-          !premiumUntil.isAfter(DateTime.now())) {
-        throw StateError(
-          data['message']?.toString() ??
-              'Makbuz doğrulanamadı veya abonelik süresi geçersiz.',
-        );
-      }
-
-      final serverReceipt = data['receiptMessage']?.toString();
+      final verified = await PurchaseSyncService.verifyPurchase(
+        purchaseDetails,
+        languageCode: langCode,
+        store: widget.store,
+        httpClient: widget.httpClient,
+        authService: widget.authService,
+      );
+      final premiumUntil = verified.premiumUntil;
+      final serverReceipt = verified.receiptMessage;
       final finalReceipt = (serverReceipt != null && serverReceipt.isNotEmpty)
           ? serverReceipt
           : isTurkish
           ? 'Premium aboneliğiniz ${premiumUntil.toLocal()} tarihine kadar aktif.'
           : 'Your Premium subscription is active until ${premiumUntil.toLocal()}.';
-
-      await SubscriptionScreen.savePremiumStatus(premiumUntil);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        SubscriptionScreen.prefKeySubscribedAt,
-        DateTime.now().toIso8601String(),
-      );
 
       if (!mounted) return true;
       setState(() {
@@ -445,16 +380,14 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           SnackBar(
             content: Text(
               isTurkish
-                  ? 'Satın alma doğrulanamadı. Lütfen tekrar deneyin veya satın alımları geri yükleyin.'
-                  : 'Purchase could not be verified. Please retry or restore purchases.',
+                  ? 'Satın alma doğrulanamadı ($e). Lütfen tekrar deneyin veya satın alımları geri yükleyin.'
+                  : 'Purchase could not be verified ($e). Please retry or restore purchases.',
             ),
             backgroundColor: Colors.redAccent,
           ),
         );
       }
       return false;
-    } finally {
-      ownedClient?.close();
     }
   }
 

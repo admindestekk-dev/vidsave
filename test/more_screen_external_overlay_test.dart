@@ -21,6 +21,7 @@ class _FakeResolver extends Fake implements BackendMediaResolver {}
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('vidsave/external_app_download_overlay');
+  const permissionChannel = MethodChannel('flutter.baseflow.com/permissions/methods');
 
   late bool canDrawOverlays;
   late bool hasUsageAccess;
@@ -36,6 +37,17 @@ void main() {
     notificationsEnabled = true;
     methods = [];
 
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(permissionChannel, (call) async {
+          switch (call.method) {
+            case 'checkPermissionStatus':
+              return 1;
+            case 'requestPermissions':
+              return {for (final p in call.arguments as List) p as int: 1};
+            default:
+              return null;
+          }
+        });
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           methods.add(call.method);
@@ -57,6 +69,8 @@ void main() {
   });
 
   tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(permissionChannel, null);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
   });

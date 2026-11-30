@@ -94,7 +94,7 @@ def verify_play_purchase(token):
         expiry = datetime.datetime.fromtimestamp(
             int(data["expiryTimeMillis"]) / 1000, datetime.timezone.utc
         )
-        if (type(data.get("paymentState")) is not int or data["paymentState"] != 1
+        if (type(data.get("paymentState")) is not int or data["paymentState"] not in (1, 2)
                 or data.get("cancelReason") == 3
                 or expiry <= datetime.datetime.now(datetime.timezone.utc)):
             raise VerificationError("purchase.inactive", 400)

@@ -23,6 +23,7 @@ import 'download_notification_service.dart';
 import 'download_platforms.dart';
 import 'downloads_screen.dart';
 import 'media_downloader.dart';
+import 'purchase_sync_service.dart';
 import 'media_library.dart';
 import 'more_screen.dart';
 import 'music_player.dart';
@@ -201,6 +202,7 @@ void main() async {
     unawaited(DownloadNotificationService.instance.initialize().catchError((e) {
       debugPrint('DownloadNotificationService init hatası: $e');
     }));
+    unawaited(PurchaseSyncService.instance.startBackgroundSync());
     unawaited(StorageService.getItems().catchError((e) {
       debugPrint('StorageService init hatası: $e');
       return <DownloadItemModel>[];

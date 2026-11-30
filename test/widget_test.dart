@@ -64,19 +64,15 @@ void main() {
       of: find.text('İG VİDEO İNDİR'),
       matching: find.byType(PlatformButton),
     );
-    expect(find.descendant(of: tiktokTile, matching: find.text('TT')), findsOneWidget);
-    expect(find.descendant(of: instagramTile, matching: find.text('İG')), findsOneWidget);
+    expect(find.descendant(of: tiktokTile, matching: find.byType(PlatformLogo)), findsOneWidget);
+    expect(find.descendant(of: instagramTile, matching: find.byType(PlatformLogo)), findsOneWidget);
 
+    // Bu karelerde artık görselin üzerine harf bindirilmiyor.
     for (final (tile, letters) in [(tiktokTile, 'TT'), (instagramTile, 'İG')]) {
       final logo = find.descendant(of: tile, matching: find.byType(PlatformLogo));
       final image = find.descendant(of: logo, matching: find.byType(Image));
-      final text = find.descendant(of: logo, matching: find.text(letters));
       expect(image, findsOneWidget);
-      expect(tester.getCenter(text), tester.getCenter(image));
-      final style = tester.widget<Text>(text).style!;
-      expect(style.color, Colors.white);
-      expect(style.fontWeight, FontWeight.bold);
-      expect(style.shadows, isNotEmpty);
+      expect(find.descendant(of: logo, matching: find.text(letters)), findsNothing);
     }
   });
 
