@@ -149,19 +149,19 @@ Ad delivery and fill rates in each country depend on the AdMob account, app
 configuration, and available inventory; they cannot be guaranteed by client
 code alone.
 
-## Android external-browser download shortcut
+## Android external-app download shortcut
 
-The optional shortcut in **Ayarlar → Dış tarayıcılarda İNDİR** requires both
-Android's "Display over other apps" and "Usage access" permissions. Enable the
-switch again after granting the first permission to grant the second. The
-foreground service identifies external browsers that handle general web links;
-the shortcut does not appear over VidSave, other apps, or YouTube.
-
-Copy a link in the browser and tap **İNDİR**. On Android 10 and later, Android
-restricts background clipboard access, so VidSave opens to read the copied link
-and display the download options. If no link is available, paste one in the
-dialog. On older Android versions the format selector may appear over the
-browser. A persistent notification is shown while this feature is enabled.
+The optional shortcut in **Daha Fazlası → Diğer uygulamalarda İNDİR** uses
+Android's special "Display over other apps" and "Usage access" settings. Once
+enabled, it appears over other apps (but not VidSave, YouTube, or core Android
+system screens). The foreground service checks only which package is currently
+in the foreground; it does not read page contents or extract media from another app.
+Tapping **İNDİR** opens VidSave's download dialog. A copied link is filled in
+when available; otherwise, paste the post or media link into the dialog. After
+you choose video or audio download, VidSave moves behind the source app and the
+floating overlay shows download progress and completion. The download still runs
+through VidSave; Android does not allow VidSave to add download controls inside
+another app. A persistent notification is shown while this feature is enabled.
 This overlay is Android-only; iOS does not allow apps to draw over other apps.
 Review the current Google Play policies and declare the special-use foreground
 service and usage-access purpose accurately before publishing.

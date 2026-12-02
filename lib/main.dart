@@ -470,11 +470,6 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
         }
       }
 
-      if (url == null && openDownloadFromOverlay) {
-        final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
-        url = ClipboardAutoDownloadService.extractUrl(clipboard?.text);
-      }
-
       // 2. Yoksa panodaki kopyalanmış desteklenen URL'yi kontrol et
       url ??= await ClipboardAutoDownloadService.checkClipboardForDownloadUrl();
 

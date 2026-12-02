@@ -32,16 +32,6 @@ void main() {
     expect(status.hasRequiredPermissions, isTrue);
   });
 
-  test('both overlay and usage access are required', () {
-    const status = ExternalAppDownloadOverlayStatus(
-      canDrawOverlays: true,
-      hasUsageAccess: false,
-      enabled: false,
-      notificationsEnabled: true,
-    );
-    expect(status.hasRequiredPermissions, isFalse);
-  });
-
   test('calls native permission, notification settings, start, and stop methods', () async {
     final methods = <String>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

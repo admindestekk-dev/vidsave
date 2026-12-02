@@ -106,8 +106,6 @@ class MainActivity : FlutterActivity() {
                                 Uri.parse("package:$packageName"),
                             ),
                         )
-                    } else if (!ExternalAppOverlayPermissions.hasUsageAccess(this)) {
-                        startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                     }
                     result.success(null)
                 }
@@ -129,12 +127,10 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "start" -> {
-                    if (!ExternalAppOverlayPermissions.canDrawOverlays(this) ||
-                        !ExternalAppOverlayPermissions.hasUsageAccess(this)
-                    ) {
+                    if (!ExternalAppOverlayPermissions.canDrawOverlays(this)) {
                         result.error(
                             "permissions_required",
-                            "Ekran üstü görüntüleme ve kullanım erişimi izinleri gerekli.",
+                            "Ekran üstü görüntüleme izni gerekli.",
                             null,
                         )
                     } else {
@@ -317,8 +313,7 @@ class MainActivity : FlutterActivity() {
             ExternalAppDownloadOverlayService.PREFERENCES,
             MODE_PRIVATE,
         ).getBoolean(ExternalAppDownloadOverlayService.ENABLED_KEY, false)
-        val hasPermissions = ExternalAppOverlayPermissions.canDrawOverlays(this) &&
-            ExternalAppOverlayPermissions.hasUsageAccess(this)
+        val hasPermissions = ExternalAppOverlayPermissions.canDrawOverlays(this)
         if (enabled && hasPermissions) {
             startOverlayService()
         } else if (enabled) {

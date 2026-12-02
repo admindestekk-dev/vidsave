@@ -11,9 +11,9 @@ import '../main.dart';
 ///
 /// 4 Adımlı Geçişli PageView Mimarisi:
 ///   1. Adım: Bağlantıyı Kopyala (Desteklenen platformlardan veya tarayıcılardan bağlantıyı kopyalayın)
-///   2. Adım: Otomatik Algılama & İndirme Penceresi
+///   2. Adım: Otomatik Algılama & İndirme Penceresi (Bağlantı kopyalandığı an indirme penceresi otomatik açılır)
 ///   3. Adım: Formatı Seç ve İndir (İster yüksek kalite MP4 video ister MP3 müzik olarak cihazınıza kaydedin)
-///   4. Adım: Dış Tarayıcılarda İndirme Kısayolu
+///   4. Adım: Diğer Uygulamalarda Otomatik İndirme (Dış uygulamalardan veya tarayıcılardan kopyalandığında anında indirme)
 ///
 /// Tasarım Dili:
 ///   - Koyu Premium Arka Plan: `Color(0xFF121212)`
@@ -245,8 +245,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           ? 'Kopyala ve Anında Aç'
                           : 'Copy & Instant Pop-up',
                       description: isTurkish
-                          ? 'Dış tarayıcıda veya başka bir uygulamada bağlantıyı kopyalayıp VidSave’e dön. İndirme seçenekleri açılır.'
-                          : 'Copy a link in an external browser or another app and return to VidSave to open the download options.',
+                          ? 'Dahili tarayıcıda veya dış uygulamalarda bağlantıyı kopyaladığın an VidSave indirme penceresi ekranda otomatik açılır. İndir butonuna basmana gerek kalmaz.'
+                          : 'Whenever you copy a link in the browser or other apps, VidSave automatically opens the download prompt without needing a download button.',
                       illustration: _buildStepIllustration2(isTurkish),
                     ),
 
@@ -264,7 +264,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       illustration: _buildStepIllustration3(isTurkish),
                     ),
 
-                    // 4. Adım: Dış tarayıcı kısayolu
+                    // 4. Adım: Diğer uygulamalarda butonsuz otomatik indirme
                     _buildStepPage(
                       stepNumber: '4',
                       icon: Icons.open_in_new_rounded,
@@ -272,11 +272,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           ? 'ADIM 4 · ANDROID'
                           : 'STEP 4 · ANDROID',
                       title: isTurkish
-                          ? 'Dış Tarayıcılarda İndir'
-                          : 'Download in External Browsers',
+                          ? 'Diğer Uygulamalarda Otomatik İndir'
+                          : 'Auto Download in Other Apps',
                       description: isTurkish
-                          ? 'Ayarlar > “Dış tarayıcılarda İNDİR”i açın ve gerekli izinleri verin. Tarayıcıda bağlantıyı kopyalayıp VidSave düğmesine dokunun; indirme seçenekleri VidSave’de açılır.'
-                          : 'Enable Settings > “Download in external browsers” and grant the required permissions. Copy a link in your browser and tap the VidSave button to open the download options.',
+                          ? 'Ayarlar > “Diğer uygulamalarda İNDİR”i açın. TikTok, Instagram veya harici tarayıcılarda bağlantıyı kopyaladığınız an hiçbir butona basmadan indirme penceresi açılır ve anında indirir.'
+                          : 'Enable Settings > “Download in other apps”. Copy a link in TikTok, Instagram, or external browsers, and the download window opens automatically without any extra button.',
                       illustration: _buildStepIllustration4(isTurkish),
                     ),
                   ],
@@ -761,14 +761,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Widget _buildStepIllustration4(bool isTurkish) {
     final steps = isTurkish
         ? [
-            'Ayarlar > Dış tarayıcılar',
-            'Gerekli izinleri etkinleştir',
-            'Bağlantıyı kopyala ve düğmeye dokun',
+            'Ayarlar > Diğer uygulamalar',
+            'Tek izinle anında etkinleştir',
+            'Uygulamadan çıkmadan indir',
           ]
         : [
-            'Settings > External browsers',
-            'Enable the required permissions',
-            'Copy the link and tap the button',
+            'Settings > Other apps',
+            'Enable instantly with 1 permission',
+            'Download directly on screen',
           ];
 
     return FittedBox(
@@ -861,8 +861,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   Flexible(
                     child: Text(
                       isTurkish
-                          ? 'Bağlantıyı kopyala · VidSave’e dön'
-                          : 'Copy link · Return to VidSave',
+                          ? 'Bağlantıyı kopyala · Ekranda anında indir'
+                          : 'Copy link · Download instantly on screen',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,

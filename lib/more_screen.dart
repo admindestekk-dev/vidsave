@@ -112,7 +112,7 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
       });
     } catch (error) {
       if (!mounted) return;
-      setState(() => _externalOverlayError = 'Tarayıcı kısayolu durumu alınamadı: $error');
+      setState(() => _externalOverlayError = 'Düğme durumu alınamadı: $error');
     }
   }
 
@@ -147,7 +147,7 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _externalOverlayError = 'Tarayıcı kısayolu ayarlanamadı: $error';
+        _externalOverlayError = 'Dış uygulama düğmesi ayarlanamadı: $error';
       });
     } finally {
       if (mounted) setState(() => _externalOverlayLoading = false);
@@ -1111,11 +1111,9 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
         ? 'İzin durumu kontrol ediliyor…'
         : !status.canDrawOverlays
         ? 'Kullanmak için “Diğer uygulamaların üzerinde göster” izni gerekir.'
-        : !status.hasUsageAccess
-        ? 'Tarayıcıyı algılamak için kullanım erişimi gerekir. İzni vermek için açın.'
         : status.enabled && !status.notificationsEnabled
         ? 'Bildirim kapalı; indirme bildirimi üst çubukta görünmeyebilir.'
-        : 'Tarayıcıda bağlantıyı kopyalayıp VidSave düğmesine dokunun.';
+        : 'VidSave düğmesi diğer uygulamaların üzerinde görünür.';
 
     return Container(
       decoration: BoxDecoration(
@@ -1135,7 +1133,7 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
                   : _toggleExternalOverlay,
               secondary: const Icon(Icons.picture_in_picture_alt_rounded),
               title: const Text(
-                'Dış tarayıcılarda İNDİR',
+                'Diğer uygulamalarda İNDİR',
                 style: TextStyle(fontWeight: FontWeight.w700),
               ),
               subtitle: Text(permissionText),

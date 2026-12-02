@@ -75,7 +75,7 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
-  testWidgets('requires overlay and usage access before enabling', (
+  testWidgets('enables immediately on the first permission grant', (
     tester,
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -89,7 +89,6 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Dış tarayıcılarda İNDİR'), findsOneWidget);
 
       final switchFinder = find.byKey(
         const ValueKey('external_app_download_overlay_switch'),
@@ -102,24 +101,17 @@ void main() {
         1,
       );
 
+      // Kullanıcı ilk izni (canDrawOverlays) onaylayıp uygulamaya geri döndüğünde
+      // ikinci bir izin istemeden doğrudan etkinleşmelidir.
       canDrawOverlays = true;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
 
-      expect(methods, isNot(contains('start')));
-      expect(find.textContaining('kullanım erişimi gerekir'), findsOneWidget);
-      await tester.tap(switchFinder);
-      await tester.pumpAndSettle();
       expect(
         methods.where((method) => method == 'requestNextPermission').length,
-        2,
+        1,
       );
-
-      hasUsageAccess = true;
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pumpAndSettle();
       expect(methods, contains('start'));
       expect(tester.widget<SwitchListTile>(switchFinder).value, isTrue);
     } finally {
@@ -133,7 +125,6 @@ void main() {
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     canDrawOverlays = true;
-    hasUsageAccess = true;
     enabled = true;
     notificationsEnabled = false;
     try {
