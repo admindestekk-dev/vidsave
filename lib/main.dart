@@ -32,7 +32,6 @@ import 'locale_service.dart';
 import 'video_player_screen.dart';
 import 'auth_gate.dart';
 import 'screens/onboarding_screen.dart';
-import 'screens/in_app_media_browser_screen.dart';
 import 'screens/private_vault_screen.dart';
 import 'remote_config_service.dart';
 import 'welcome_screen.dart';
@@ -471,6 +470,11 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
         }
       }
 
+      if (url == null && openDownloadFromOverlay) {
+        final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
+        url = ClipboardAutoDownloadService.extractUrl(clipboard?.text);
+      }
+
       // 2. Yoksa panodaki kopyalanmış desteklenen URL'yi kontrol et
       url ??= await ClipboardAutoDownloadService.checkClipboardForDownloadUrl();
 
@@ -643,17 +647,6 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
     });
   }
 
-  void _openBrowser() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => const InAppMediaBrowserScreen(
-          showDownloadButton: true,
-          watchClipboard: false,
-        ),
-      ),
-    );
-  }
-
   static const int _vaultIndex = 0;
 
   /// The tab the app starts on; the back button returns here before exiting.
@@ -736,7 +729,6 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
           MoreScreen(
             store: _backendSettingsStore,
             resolver: _backendResolver,
-            onOpenBrowser: _openBrowser,
             promptExternalOverlayOnStartup:
                 widget.promptExternalOverlayOnStartup,
           ),

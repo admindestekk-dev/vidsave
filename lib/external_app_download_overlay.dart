@@ -13,7 +13,7 @@ class ExternalAppDownloadOverlayStatus {
   final bool enabled;
   final bool notificationsEnabled;
 
-  bool get hasRequiredPermissions => canDrawOverlays;
+  bool get hasRequiredPermissions => canDrawOverlays && hasUsageAccess;
 
   factory ExternalAppDownloadOverlayStatus.fromMap(
     Map<Object?, Object?> value,

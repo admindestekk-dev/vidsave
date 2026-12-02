@@ -15,6 +15,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -119,11 +120,25 @@ class ClipboardMonitorService : Service() {
         downloadSpeed = ""
         removeOverlay()
     }
-    private val homePackageName: String? by lazy {
-        packageManager.resolveActivity(
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
-            PackageManager.MATCH_DEFAULT_ONLY,
-        )?.activityInfo?.packageName
+    private fun browserPackages(): Set<String> {
+        fun handlers(host: String): Set<String> {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://$host/"))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+            @Suppress("DEPRECATION")
+            return packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                .mapNotNull { it.activityInfo?.packageName }
+                .toSet()
+        }
+        return handlers("example.com").intersect(handlers("example.org")) -
+            NON_CONTENT_PACKAGES - packageName
+    }
+
+    private fun isExternalBrowserForeground(): Boolean {
+        if (isAppInForeground || !ExternalAppOverlayPermissions.hasUsageAccess(this)) {
+            return false
+        }
+        updateForegroundPackage()
+        return foregroundPackage in browserPackages()
     }
 
     private val pollForegroundApp = object : Runnable {
@@ -135,30 +150,22 @@ class ClipboardMonitorService : Service() {
                 return
             }
 
-            if (!ExternalAppOverlayPermissions.canDrawOverlays(this@ClipboardMonitorService)) {
+            if (!ExternalAppOverlayPermissions.canDrawOverlays(this@ClipboardMonitorService) ||
+                !ExternalAppOverlayPermissions.hasUsageAccess(this@ClipboardMonitorService)
+            ) {
+                removeOverlay()
                 stopSelf()
                 return
             }
 
-            val hasUsage = ExternalAppOverlayPermissions.hasUsageAccess(this@ClipboardMonitorService)
-            val shouldShow = if (isAppInForeground) {
-                // VidSave uygulaması açıkken asla ekranda İNDİR butonu gösterme
-                false
-            } else if (hasUsage) {
-                updateForegroundPackage()
-                foregroundPackage?.let {
-                    it != packageName &&
-                        it != homePackageName &&
-                        it !in NON_CONTENT_PACKAGES
-                } == true
-            } else {
-                !isAppInForeground
-            }
+            val shouldShow = isExternalBrowserForeground()
             if (shouldShow && overlayView == null) {
                 if (downloadActive || downloadStatusMessage != null) {
                     showDownloadProgress()
+                } else {
+                    showDownloadButton()
                 }
-            } else if (!shouldShow && overlayView != null && !downloadActive && downloadStatusMessage == null) {
+            } else if (!shouldShow && overlayView != null) {
                 removeOverlay()
             }
             handler.postDelayed(this, POLL_INTERVAL_MS)
@@ -172,14 +179,15 @@ class ClipboardMonitorService : Service() {
         try {
             val clipManager = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
             clipboardListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q || !isExternalBrowserForeground()) {
+                    return@OnPrimaryClipChangedListener
+                }
                 val url = getClipboardUrl()
                 val prefs = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
                 val lastDownloaded = prefs.getString(LAST_DOWNLOADED_URL_KEY, null)
                 if (!url.isNullOrBlank() && url != lastDownloaded) {
                     highlightNewLinkReady()
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                        showClipboardDownloadNotification(url)
-                    }
+                    showClipboardDownloadNotification(url)
                     showFormatSelectionCard(url)
                 }
             }
@@ -220,7 +228,9 @@ class ClipboardMonitorService : Service() {
             return START_NOT_STICKY
         }
 
-        if (!ExternalAppOverlayPermissions.canDrawOverlays(this)) {
+        if (!ExternalAppOverlayPermissions.canDrawOverlays(this) ||
+            !ExternalAppOverlayPermissions.hasUsageAccess(this)
+        ) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -329,7 +339,14 @@ class ClipboardMonitorService : Service() {
             typeface = Typeface.DEFAULT_BOLD
             background = roundedBackground(Color.rgb(255, 84, 54), 24f * density)
             contentDescription = "İNDİR"
-            setOnClickListener { showFormatSelection() }
+            setOnClickListener {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    openVidSave()
+                    removeOverlay()
+                } else {
+                    showFormatSelection()
+                }
+            }
         }
         downloadButtonLabel = button
         root.addView(
@@ -586,8 +603,6 @@ class ClipboardMonitorService : Service() {
         showingConfirmation = false
         val density = resources.displayMetrics.density
         val detectedUrl = getClipboardUrl()
-        val prefs = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
-        val lastDownloaded = prefs.getString(LAST_DOWNLOADED_URL_KEY, null)
 
         if (detectedUrl.isNullOrBlank()) {
             // Panoda kopyalanmış link yoksa kullanıcıya bildir ve uygulamayı açarak link girişi sağla
@@ -850,7 +865,7 @@ class ClipboardMonitorService : Service() {
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
             ?: return
 
-        val detectedUrl = getClipboardUrl()
+        val detectedUrl = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) getClipboardUrl() else null
 
         launchIntent.addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -880,7 +895,7 @@ class ClipboardMonitorService : Service() {
                 "VidSave uygulama üstü indirme seçenekleri",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Diğer uygulamalarda indirme seçeneklerini gösterir."
+                description = "Dış tarayıcılarda indirme kısayolunu gösterir."
             },
         )
         manager.createNotificationChannel(
@@ -916,7 +931,7 @@ class ClipboardMonitorService : Service() {
         val builder = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification_download)
             .setContentTitle("VidSave otomatik indirme seçenekleri etkin")
-            .setContentText("Bağlantı kopyalandığında indirme seçenekleri hazır.")
+            .setContentText("Tarayıcıda bağlantıyı kopyalayıp VidSave düğmesine dokunun.")
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openDownload)

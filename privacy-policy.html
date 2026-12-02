@@ -515,20 +515,19 @@
         </div>
       </div>
 
-      <!-- 2. UYGULAMA İÇİ TARAYICI VE YEREL ADBLOCKER KATMANI -->
+      <!-- 2. HARİCİ TARAYICIDAN KOPYALANAN BAĞLANTILAR -->
       <div class="policy-card">
         <div class="card-header">
           <div class="card-icon">
             <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
           </div>
-          <h2 class="card-title">2. Uygulama İçi Tarayıcı (In-App Browser) ve Yerel AdBlocker Katmanı</h2>
+          <h2 class="card-title">2. Harici Tarayıcıdan Kopyalanan Bağlantılar</h2>
         </div>
         <div class="card-content">
-          <p>VidSave, kullanıcıların sosyal medya ve video sitelerinde rahatça içerik arayabilmesi için güvenli bir dahili medya tarayıcısı (<span class="tech-pill">InAppWebView</span>) sunar. Bu tarayıcı bileşeni bağımsız bir yasal güvenlik mimarisiyle korunmaktadır:</p>
+          <p>VidSave uygulama içi bir tarayıcı sunmaz. Kullanıcı harici bir tarayıcıda medya bağlantısını kopyalayıp VidSave'e döndüğünde, uygulama indirme formatı seçeneklerini gösterir.</p>
           <ul class="check-list">
-            <li><strong>Şifre ve Hesap Gizliliği:</strong> Dahili tarayıcı üzerinden ziyaret ettiğiniz web sitelerinde girdiğiniz kullanıcı adları, şifreler, e-posta adresleri veya hesap kimlikleri <strong>kesinlikle kaydedilmez, okunmaz ve sunucularımıza iletilmez</strong>. Oturum bilgileri cihazınızın izole WebView sanal alanında kalır.</li>
-            <li><strong>Sıfır Çerez ve Geçmiş Takibi:</strong> Tarayıcı geçmişiniz, arama terimleriniz veya form doldurma verileriniz geliştirici tarafından hiçbir şekilde toplanmaz veya profilleme amacıyla işlenmez.</li>
-            <li><strong>Yerel AdBlocker (Reklam Engelleyici Kalkanı):</strong> Dahili tarayıcımızda çalışan yerel reklam engelleyici katman; agresif pop-up pencereleri, zararlı yönlendirmeleri (malvertising) ve cihazınıza sızmaya çalışan üçüncü taraf takip çerezlerini engellemek için cihaz içinde yerel filtre kuralları uygular. Bu kalkan sadece güvenli ve temiz bir gezinme ortamı sağlamak amacıyla çalışır; kullanıcı trafiğini izlemez veya kaydetmez.</li>
+            <li><strong>Pano Erişimi:</strong> Kopyalanan bağlantı yalnızca VidSave ön plandayken veya uygulamaya dönüldüğünde kontrol edilir; indirme kullanıcı bir format seçtiğinde başlar.</li>
+            <li><strong>Harici Oturumlar:</strong> Harici tarayıcıdaki oturumlar ve çerezler VidSave tarafından okunmaz.</li>
           </ul>
         </div>
       </div>
@@ -663,20 +662,20 @@
         </div>
       </div>
 
-      <!-- 2. IN-APP BROWSER & LOCAL ADBLOCKER -->
+      <!-- 2. EXTERNAL BROWSER LINK HANDLING -->
       <div class="policy-card">
         <div class="card-header">
           <div class="card-icon">
             <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/></svg>
           </div>
-          <h2 class="card-title">2. In-App Browser & Local AdBlocker Shield</h2>
+          <h2 class="card-title">2. External Browser Link Handling</h2>
         </div>
         <div class="card-content">
-          <p>VidSave integrates a secure built-in media browser (<span class="tech-pill">InAppWebView</span>) for browsing social and video platforms with legal privacy safeguards:</p>
+          <p>VidSave does not include an in-app browser. When a user copies a media link in an external browser and returns to VidSave, the app displays download format options.</p>
           <ul class="check-list">
-            <li><strong>Password & Account Isolation:</strong> Usernames, passwords, login sessions, and form inputs entered on third-party websites within the in-app browser are <strong>never recorded, inspected, or transmitted</strong> to our servers.</li>
-            <li><strong>Zero Browsing History Telemetry:</strong> Your browsing history, visited URLs, and search queries remain exclusively inside the sandboxed local storage of your device.</li>
-            <li><strong>Local AdBlocker Protection:</strong> Our built-in content blocker suppresses intrusive pop-ups, malicious redirects, and cross-site tracking scripts strictly on-device. It operates solely to provide a clean, secure browsing environment and never monitors your private traffic.</li>
+            <li><strong>External Browser Sessions:</strong> VidSave does not provide an in-app browser and does not read sessions or cookies from external browsers.</li>
+            <li><strong>Clipboard Access:</strong> The copied link is checked while VidSave is in the foreground or when you return to the app; a download starts only after you select a format.</li>
+            <li><strong>External Sessions:</strong> VidSave does not read sessions or cookies from external browsers.</li>
           </ul>
         </div>
       </div>

@@ -62,7 +62,7 @@ void main() {
         expect(find.text('ADIM 2'), findsOneWidget);
         expect(find.text('Kopyala ve Anında Aç'), findsOneWidget);
         expect(
-          find.textContaining('bağlantıyı kopyaladığın an VidSave indirme penceresi'),
+          find.textContaining('VidSave’e dön'),
           findsOneWidget,
         );
         expect(find.text('İLERİ'), findsOneWidget);
@@ -86,9 +86,9 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('ADIM 4 · ANDROID'), findsOneWidget);
-        expect(find.text('Diğer Uygulamalarda Otomatik İndir'), findsOneWidget);
-        expect(find.text('Tek izinle anında etkinleştir'), findsOneWidget);
-        expect(find.textContaining('Bağlantıyı kopyala'), findsOneWidget);
+        expect(find.text('Dış Tarayıcılarda İndir'), findsOneWidget);
+        expect(find.text('Gerekli izinleri etkinleştir'), findsOneWidget);
+        expect(find.text('Bağlantıyı kopyala ve düğmeye dokun'), findsOneWidget);
         expect(find.text('BAŞLA'), findsOneWidget);
 
         // BAŞLA butonuna tıklandığında SharedPreferences kaydedilir ve ana sayfaya geçilir

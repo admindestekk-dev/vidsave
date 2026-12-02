@@ -37,14 +37,12 @@ class MoreScreen extends StatefulWidget {
     required this.store,
     required this.resolver,
     this.authService,
-    this.onOpenBrowser,
     this.promptExternalOverlayOnStartup = false,
   });
 
   final BackendSettingsStore store;
   final BackendMediaResolver resolver;
   final AuthService? authService;
-  final VoidCallback? onOpenBrowser;
   final bool promptExternalOverlayOnStartup;
 
   @override
@@ -114,7 +112,7 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
       });
     } catch (error) {
       if (!mounted) return;
-      setState(() => _externalOverlayError = 'Düğme durumu alınamadı: $error');
+      setState(() => _externalOverlayError = 'Tarayıcı kısayolu durumu alınamadı: $error');
     }
   }
 
@@ -149,7 +147,7 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _externalOverlayError = 'Dış uygulama düğmesi ayarlanamadı: $error';
+        _externalOverlayError = 'Tarayıcı kısayolu ayarlanamadı: $error';
       });
     } finally {
       if (mounted) setState(() => _externalOverlayLoading = false);
@@ -552,26 +550,6 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
                 },
               ),
               const Divider(),
-
-              if (widget.onOpenBrowser != null) ...[
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(
-                    Icons.language_rounded,
-                    color: ThemeService.primaryColor,
-                  ),
-                  title: Text(
-                    context.tr('nav_browser'),
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  trailing: const Icon(
-                    Icons.arrow_forward_ios_rounded,
-                    size: 16,
-                  ),
-                  onTap: widget.onOpenBrowser,
-                ),
-                const Divider(),
-              ],
 
               // GİZLİ KASA (PRIVATE VAULT) AYARI
               ListTile(
@@ -1133,9 +1111,11 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
         ? 'İzin durumu kontrol ediliyor…'
         : !status.canDrawOverlays
         ? 'Kullanmak için “Diğer uygulamaların üzerinde göster” izni gerekir.'
+        : !status.hasUsageAccess
+        ? 'Tarayıcıyı algılamak için kullanım erişimi gerekir. İzni vermek için açın.'
         : status.enabled && !status.notificationsEnabled
         ? 'Bildirim kapalı; indirme bildirimi üst çubukta görünmeyebilir.'
-        : 'VidSave düğmesi diğer uygulamaların üzerinde görünür.';
+        : 'Tarayıcıda bağlantıyı kopyalayıp VidSave düğmesine dokunun.';
 
     return Container(
       decoration: BoxDecoration(
@@ -1155,7 +1135,7 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
                   : _toggleExternalOverlay,
               secondary: const Icon(Icons.picture_in_picture_alt_rounded),
               title: const Text(
-                'Diğer uygulamalarda İNDİR',
+                'Dış tarayıcılarda İNDİR',
                 style: TextStyle(fontWeight: FontWeight.w700),
               ),
               subtitle: Text(permissionText),

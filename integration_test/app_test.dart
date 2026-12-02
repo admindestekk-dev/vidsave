@@ -20,7 +20,6 @@ import 'package:vid_downloader_app/main.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
 import 'package:vid_downloader_app/media_library.dart';
 import 'package:vid_downloader_app/quick_download_dialog.dart';
-import 'package:vid_downloader_app/screens/in_app_media_browser_screen.dart';
 
 class _IntegrationTestMediaLibrary implements MediaLibrary {
   const _IntegrationTestMediaLibrary();
@@ -206,22 +205,13 @@ void main() {
       debugPrint('  [BAŞARILI] Ana Ekran, Hızlı İndirme Paneli ve ${kDownloadPlatforms.length} adet Platform Butonu doğrulandı.');
     });
 
-    testWidgets('3. Alt Sekmeler Arası Canlı Geçiş (Tarayıcı, Toplu İndirme, Ayarlar, İndir)', (
+    testWidgets('3. Alt Sekmeler Arası Canlı Geçiş (Toplu İndirme, Ayarlar, İndir)', (
       WidgetTester tester,
     ) async {
       debugPrint('\n======================================================');
       debugPrint('[TEST 3] Alt Sekmeler Arası Canlı Geçişler Doğrulanıyor...');
       debugPrint('======================================================');
       await _ensureHomePage(tester);
-
-      // Tarayıcı
-      await tester.tap(find.descendant(
-        of: find.byType(BottomNavigationBar),
-        matching: find.text('Tarayıcı'),
-      ));
-      await tester.pumpAndSettle(const Duration(seconds: 1));
-      expect(find.byType(InAppMediaBrowserScreen), findsOneWidget);
-      debugPrint('  [BAŞARILI] Tarayıcı sekmesine geçildi.');
 
       // Toplu İndirme
       await tester.tap(find.descendant(
@@ -241,6 +231,7 @@ void main() {
       expect(find.text('Uygulama Ayarları'), findsOneWidget);
       expect(find.text('Dil Seçimi / Language'), findsOneWidget);
       expect(find.text('Destek & İletişim'), findsOneWidget);
+      expect(find.text('Tarayıcı'), findsNothing);
       debugPrint('  [BAŞARILI] Ayarlar sekmesi doğrulandı.');
 
       // İndir sekmesine dönüş

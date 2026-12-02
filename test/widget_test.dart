@@ -178,10 +178,10 @@ void main() {
     expect(paragraph.getMaxIntrinsicWidth(double.infinity), lessThanOrEqualTo(paragraph.size.width));
   });
 
-  testWidgets('clipboard prompt appears once per detected URL across restarts', (
+  testWidgets('copied external-browser links open download options once', (
     tester,
   ) async {
-    var clipboardText = 'https://www.instagram.com/reel/first';
+    var clipboardText = 'https://videos.example/watch?id=first';
     ClipboardAutoDownloadService.resetLastHandled();
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
@@ -209,6 +209,8 @@ void main() {
     await tester.pumpWidget(home());
     await tester.pumpAndSettle();
     expect(find.byType(DownloadFormatBottomSheet), findsOneWidget);
+    expect(find.text('Video (MP4)'), findsOneWidget);
+    expect(find.text('Ses (MP3)'), findsOneWidget);
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
@@ -231,7 +233,7 @@ void main() {
 
     await tester.tap(find.byIcon(Icons.close_rounded).last);
     await tester.pumpAndSettle();
-    clipboardText = 'https://www.instagram.com/reel/first';
+    clipboardText = 'https://videos.example/watch?id=first';
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
     expect(find.byType(DownloadFormatBottomSheet), findsOneWidget);
