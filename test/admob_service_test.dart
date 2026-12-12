@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,6 +17,56 @@ void main() {
   group('AdmobService Architecture Tests', () {
     setUp(() async {
       SharedPreferences.setMockInitialValues({});
+    });
+
+    test('does not show a consent form when none is available', () async {
+      const channel = MethodChannel('plugins.flutter.io/google_mobile_ads/ump');
+      final calls = <String>[];
+      final messenger = TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        if (call.method == 'ConsentInformation#isConsentFormAvailable') {
+          return false;
+        }
+        fail('Unexpected UMP method: ${call.method}');
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      await AdmobService.instance.showConsentFormIfAvailable();
+
+      expect(calls, ['ConsentInformation#isConsentFormAvailable']);
+    });
+
+    test('waits for the available consent form to close', () async {
+      const channel = MethodChannel('plugins.flutter.io/google_mobile_ads/ump');
+      final formOpened = Completer<void>();
+      final formClosed = Completer<void>();
+      final messenger = TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'ConsentInformation#isConsentFormAvailable':
+            return true;
+          case 'UserMessagingPlatform#loadAndShowConsentFormIfRequired':
+            formOpened.complete();
+            await formClosed.future;
+            return null;
+          default:
+            fail('Unexpected UMP method: ${call.method}');
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      var completed = false;
+      final result = AdmobService.instance.showConsentFormIfAvailable().then(
+        (_) => completed = true,
+      );
+      await formOpened.future;
+      expect(completed, isFalse);
+      formClosed.complete();
+      await result;
+      expect(completed, isTrue);
     });
 
     test(

@@ -84,6 +84,12 @@ device before publishing. Debug and profile builds do not request ads unless
 `--dart-define=VIDSAVE_UMP_TEST_DEVICE_ID=<test-device-id>` is supplied; never
 click production ads while testing.
 
+On each app launch, UMP updates consent information before ad initialization.
+It shows an available form only when required and checks `canRequestAds()`
+before requesting ads. Configure the relevant messages in AdMob Privacy &
+messaging, including any applicable US state messages; do not assume that a
+country is exempt. The update itself may require a network request.
+
 The optional rewarded ad grants an interstitial exemption for three successful
 downloads. iOS and native ads remain disabled because their production ad unit
 IDs have not been supplied. Before building for iOS, configure

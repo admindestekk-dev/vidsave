@@ -512,11 +512,20 @@ class AdmobService {
     return completer.future;
   }
 
-  /// Avrupa Birliği (GDPR) ve UMP SDK Kullanıcı Rızası (Consent Form) Yönetimi
-  ///
-  /// Kullanıcı AB/AEA veya rıza gerektiren bir bölgedeyse Google'ın resmi
-  /// onay formunu (Consent Form) ekrana getirir. Onay alındıktan sonra
-  /// reklam motorunun başlatılmasını ve ödüllü reklamın güvenle yüklenmesini sağlar.
+  @visibleForTesting
+  Future<void> showConsentFormIfAvailable() async {
+    if (!await ConsentInformation.instance.isConsentFormAvailable()) return;
+
+    await ConsentForm.loadAndShowConsentFormIfRequired((formError) {
+      if (formError != null) {
+        debugPrint(
+          'AdmobService: UMP Form gösterim uyarısı: ${formError.message}',
+        );
+      }
+    });
+  }
+
+  /// UMP consent is updated before the ads SDK is initialized.
   Future<void> gatherConsentIfRequired() async {
     if (!enableAds || _consentGathered) return;
     final pendingUpdate = _consentUpdate;
@@ -551,13 +560,7 @@ class AdmobService {
         () {
           unawaited(() async {
             try {
-              await ConsentForm.loadAndShowConsentFormIfRequired((formError) {
-                if (formError != null) {
-                  debugPrint(
-                    'AdmobService: UMP Form gösterim uyarısı: ${formError.message}',
-                  );
-                }
-              });
+              await showConsentFormIfAvailable();
               await _refreshConsentStatus();
             } catch (error, stackTrace) {
               debugPrint(
