@@ -8,44 +8,22 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final now = DateTime.utc(2026, 1, 1, 12);
 
-  test('interstitial requires the third success and both time boundaries', () {
-    bool allowed(int count, Duration launch, DateTime? last) =>
+  test('interstitial starts on the second request and respects 90 seconds', () {
+    bool allowed(int count, DateTime? last, {bool hasRewardExemption = false}) =>
         AdFrequencyPolicy.canShowInterstitial(
-          successfulOperations: count,
-          sinceLaunch: launch,
+          startedOperations: count,
+          hasRewardExemption: hasRewardExemption,
           now: now,
           lastShown: last,
         );
 
-    expect(allowed(3, const Duration(seconds: 59), null), isFalse);
-    expect(allowed(1, const Duration(seconds: 60), null), isFalse);
-    expect(allowed(2, const Duration(seconds: 60), null), isFalse);
-    expect(allowed(3, const Duration(seconds: 60), null), isTrue);
-    expect(
-      allowed(
-        6,
-        const Duration(minutes: 5),
-        now.subtract(const Duration(seconds: 179)),
-      ),
-      isFalse,
-    );
-    expect(
-      allowed(
-        6,
-        const Duration(minutes: 5),
-        now.subtract(const Duration(seconds: 180)),
-      ),
-      isTrue,
-    );
-    expect(allowed(4, const Duration(minutes: 5), null), isFalse);
-    expect(
-      allowed(
-        3,
-        const Duration(minutes: 5),
-        now.add(const Duration(seconds: 1)),
-      ),
-      isFalse,
-    );
+    expect(allowed(1, null), isFalse);
+    expect(allowed(2, null), isTrue);
+    expect(allowed(2, null, hasRewardExemption: true), isFalse);
+    expect(allowed(3, null), isFalse);
+    expect(allowed(4, now.subtract(const Duration(seconds: 89))), isFalse);
+    expect(allowed(4, now.subtract(const Duration(seconds: 90))), isTrue);
+    expect(allowed(2, now.add(const Duration(seconds: 1))), isFalse);
   });
 
   test('app open cooldown includes exactly four hours', () {
@@ -74,56 +52,66 @@ void main() {
   });
 
   test(
-    'successful operation count persists and concurrent updates are serialized',
+    'a background transition during permission suppresses the next resume',
+    () async {
+      final service = AdmobService.instance;
+      await service.beginPermissionRequest();
+      service.noteAppBackgrounded();
+      service.endPermissionRequest();
+      expect(service.consumeResumeAdSuppression(), isTrue);
+      expect(service.consumeResumeAdSuppression(), isFalse);
+    },
+  );
+
+  test(
+    'started operation count persists and concurrent updates are serialized',
     () async {
       SharedPreferences.setMockInitialValues({});
       final service = AdmobService.instance;
       final counts = await Future.wait(
         List.generate(
           6,
-          (_) => service.recordSuccessfulOperation(showInterstitial: false),
+          (_) => service.recordDownloadStart(showInterstitial: false),
         ),
       );
       expect(counts, [1, 2, 3, 4, 5, 6]);
       expect(
-        (await SharedPreferences.getInstance()).getInt(
-          'ad_successful_operations',
-        ),
+        (await SharedPreferences.getInstance()).getInt('ad_started_operations'),
         6,
       );
-      expect(
-        await service.recordSuccessfulOperation(showInterstitial: false),
-        7,
-      );
+      expect(await service.recordDownloadStart(showInterstitial: false), 7);
     },
   );
 
   test('the operation count resumes from persisted state', () async {
-    SharedPreferences.setMockInitialValues({'ad_successful_operations': 2});
+    SharedPreferences.setMockInitialValues({'ad_started_operations': 2});
     expect(
-      await AdmobService.instance.recordSuccessfulOperation(
-        showInterstitial: false,
-      ),
+      await AdmobService.instance.recordDownloadStart(showInterstitial: false),
       3,
     );
   });
 
-  test('a rejected download does not increment the operation counter', () async {
-    SharedPreferences.setMockInitialValues({});
-    await expectLater(
-      UnifiedDownloadEngine.instance.download(
-        rawUrl: 'https://www.youtube.com/watch?v=example',
-        type: 'video',
-      ),
-      throwsA(isA<Exception>()),
-    );
-    expect(
-      (await SharedPreferences.getInstance()).getInt('ad_successful_operations'),
-      isNull,
-    );
-    expect(
-      (await SharedPreferences.getInstance()).getInt('review_pending_downloads'),
-      isNull,
-    );
-  });
+  test(
+    'a rejected download does not increment the operation counter',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      await expectLater(
+        UnifiedDownloadEngine.instance.download(
+          rawUrl: 'https://www.youtube.com/watch?v=example',
+          type: 'video',
+        ),
+        throwsA(isA<Exception>()),
+      );
+      expect(
+        (await SharedPreferences.getInstance()).getInt('ad_started_operations'),
+        isNull,
+      );
+      expect(
+        (await SharedPreferences.getInstance()).getInt(
+          'review_pending_downloads',
+        ),
+        isNull,
+      );
+    },
+  );
 }

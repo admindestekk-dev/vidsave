@@ -7,7 +7,7 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'admob_service.dart';
 import 'services/ad_shield_service.dart';
 
-/// AdMob ve Google Play politikalarına tam uyumlu Yerel (Native) Reklam Bileşeni.
+/// Yerel (Native) reklam bileşeni.
 ///
 /// Uygulama tasarım diliyle bütünleşik modern kart yapısı sunar.
 class AdmobNativeAdWidget extends StatefulWidget {
@@ -39,8 +39,9 @@ class _AdmobNativeAdWidgetState extends State<AdmobNativeAdWidget> {
   Future<void> _checkAdShieldAndLoad() async {
     final generation = ++_loadGeneration;
     if (!AdmobService.enableAds ||
+        const String.fromEnvironment('VIDSAVE_NATIVE_AD_UNIT_ID').isEmpty ||
         kIsWeb ||
-        (!Platform.isAndroid && !Platform.isIOS)) {
+        !Platform.isAndroid) {
       return;
     }
     if (AdmobService.instance.isRunningInTest) return;
@@ -80,7 +81,7 @@ class _AdmobNativeAdWidgetState extends State<AdmobNativeAdWidget> {
     final isDark = theme.brightness == Brightness.dark;
 
     final ad = NativeAd(
-      adUnitId: AdmobService.nativeAdUnitId,
+      adUnitId: const String.fromEnvironment('VIDSAVE_NATIVE_AD_UNIT_ID'),
       request: const AdRequest(),
       listener: NativeAdListener(
         onAdClicked: (ad) {

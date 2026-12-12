@@ -16,43 +16,6 @@ void main() {
       SharedPreferences.setMockInitialValues({});
     });
 
-    test('all ad formats use official Google test unit IDs', () {
-      expect(
-        AdmobService.bannerAdUnitId,
-        'ca-app-pub-3940256099942544/6300978111',
-      );
-      expect(
-        AdmobService.interstitialAdUnitId,
-        'ca-app-pub-3940256099942544/1033173712',
-      );
-      expect(
-        AdmobService.rewardedAdUnitId,
-        'ca-app-pub-3940256099942544/5224354917',
-      );
-      expect(
-        AdmobService.nativeAdUnitId,
-        'ca-app-pub-3940256099942544/2247696110',
-      );
-      expect(
-        AdmobService.rewardedAdUnitId,
-        AdmobService.testAdUnitId('rewarded'),
-      );
-      expect(AdmobService.testAdUnitIds['android'], {
-        'banner': 'ca-app-pub-3940256099942544/6300978111',
-        'interstitial': 'ca-app-pub-3940256099942544/1033173712',
-        'rewarded': 'ca-app-pub-3940256099942544/5224354917',
-        'native': 'ca-app-pub-3940256099942544/2247696110',
-        'appOpen': 'ca-app-pub-3940256099942544/9257395921',
-      });
-      expect(AdmobService.testAdUnitIds['ios'], {
-        'banner': 'ca-app-pub-3940256099942544/2934735716',
-        'interstitial': 'ca-app-pub-3940256099942544/4411468910',
-        'rewarded': 'ca-app-pub-3940256099942544/1712485313',
-        'native': 'ca-app-pub-3940256099942544/3986624511',
-        'appOpen': 'ca-app-pub-3940256099942544/5575463023',
-      });
-    });
-
     test(
       'UMP debug geography supports EEA, regulated US, and other regions',
       () {
@@ -181,7 +144,7 @@ void main() {
       }
 
       expect(find.byKey(const ValueKey('pro_server_reward_card')), findsOneWidget);
-      expect(find.text('1 Kısa Video İzle, 3 İndirme Boyunca Pro Sunucuyu Aktif Et!'), findsOneWidget);
+      expect(find.text('Reklam izle, 3 başarılı indirme boyunca geçiş reklamı görme!'), findsOneWidget);
       expect(find.byKey(const ValueKey('watch_pro_reward_button')), findsOneWidget);
 
       // Butona dokun ve ödülü kazan
@@ -189,7 +152,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(await ProServerRewardService.instance.getCredits(), 3);
-      expect(find.text('Pro Sunucu Aktif • Kalan Hak: 3 İndirme'), findsOneWidget);
+      expect(find.text('Geçiş reklamı muafiyeti • Kalan: 3 indirme'), findsOneWidget);
     });
   });
 }

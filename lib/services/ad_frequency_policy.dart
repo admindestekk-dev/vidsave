@@ -1,17 +1,16 @@
 class AdFrequencyPolicy {
-  static const startupGrace = Duration(seconds: 60);
-  static const interstitialCooldown = Duration(seconds: 180);
+  static const interstitialCooldown = Duration(seconds: 90);
   static const appOpenCooldown = Duration(hours: 4);
 
   static bool canShowInterstitial({
-    required int successfulOperations,
-    required Duration sinceLaunch,
+    required int startedOperations,
+    required bool hasRewardExemption,
     required DateTime now,
     required DateTime? lastShown,
   }) {
-    return successfulOperations > 0 &&
-        successfulOperations % 3 == 0 &&
-        sinceLaunch >= startupGrace &&
+    return !hasRewardExemption &&
+        startedOperations > 0 &&
+        startedOperations % 2 == 0 &&
         (lastShown == null ||
             now.difference(lastShown) >= interstitialCooldown);
   }

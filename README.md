@@ -76,6 +76,20 @@ upload it to Play Console if it is not included automatically. Check the
 optimization result in Play Console for the uploaded bundle; its percentage
 cannot be inferred from the presence of a mapping file.
 
+### AdMob
+
+Android release builds use the configured production ad units. Configure the
+AdMob privacy messages and verify consent and placements on a registered test
+device before publishing. Debug and profile builds do not request ads unless
+`--dart-define=VIDSAVE_UMP_TEST_DEVICE_ID=<test-device-id>` is supplied; never
+click production ads while testing.
+
+The optional rewarded ad grants an interstitial exemption for three successful
+downloads. iOS and native ads remain disabled because their production ad unit
+IDs have not been supplied. Before building for iOS, configure
+`ADMOB_IOS_APP_ID` as an Xcode build setting with the iOS AdMob app ID; the
+Android ID must not be used there.
+
 The app targets API 36 and enables edge-to-edge on older Android versions too.
 Before release, check screens, dialogs, keyboard, video playback and system-bar
 contrast on Android 15/16 and an older Android version, with gesture and

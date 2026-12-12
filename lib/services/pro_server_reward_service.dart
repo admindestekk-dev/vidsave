@@ -1,10 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// VidSave Ödüllü Reklam (Rewarded Ad) Tabanlı Pro Sunucu Kredi Yöneticisi.
+/// VidSave ödüllü reklam muafiyet kredileri.
 ///
-/// Kullanıcı kısa bir test/ödüllü reklam videosu izlediğinde 3 indirme hakkı kazanır.
-/// Bu haklar süresince Pro Sunucu hızı ve reklamsız indirme modu aktif olur.
+/// Kullanıcı ödüllü reklamı tamamladığında üç başarılı indirme boyunca
+/// geçiş reklamı gösterilmez.
 class ProServerRewardService {
   ProServerRewardService._();
   static final ProServerRewardService instance = ProServerRewardService._();
@@ -23,34 +23,27 @@ class ProServerRewardService {
     _isInitialized = true;
   }
 
-  /// Mevcut Pro indirme kredisi sayısını döndürür.
+  /// Mevcut muafiyet kredisi sayısını döndürür.
   Future<int> getCredits() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final credits = prefs.getInt(prefKeyProCredits) ?? 0;
-      proCreditsNotifier.value = credits;
-      return credits;
-    } catch (_) {
-      return proCreditsNotifier.value;
-    }
+    final prefs = await SharedPreferences.getInstance();
+    final credits = prefs.getInt(prefKeyProCredits) ?? 0;
+    proCreditsNotifier.value = credits;
+    return credits;
   }
 
   /// Reklam izleme ödülü olarak kredi ekler (varsayılan +3).
   Future<int> addCredits([int amount = rewardCreditsPerAd]) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final current = prefs.getInt(prefKeyProCredits) ?? 0;
-      final updated = current + amount;
-      await prefs.setInt(prefKeyProCredits, updated);
-      proCreditsNotifier.value = updated;
-      debugPrint(
-        'ProServerRewardService: $amount Pro hak eklendi. Toplam: $updated',
-      );
-      return updated;
-    } catch (e) {
-      proCreditsNotifier.value += amount;
-      return proCreditsNotifier.value;
+    final prefs = await SharedPreferences.getInstance();
+    final current = prefs.getInt(prefKeyProCredits) ?? 0;
+    final updated = current + amount;
+    if (!await prefs.setInt(prefKeyProCredits, updated)) {
+      throw StateError('Ödül hakları kaydedilemedi.');
     }
+    proCreditsNotifier.value = updated;
+    debugPrint(
+      'ProServerRewardService: $amount hak eklendi. Toplam: $updated',
+    );
+    return updated;
   }
 
   /// Bir indirme tamamlandığında 1 kredi düşer.
@@ -61,7 +54,9 @@ class ProServerRewardService {
       final current = prefs.getInt(prefKeyProCredits) ?? 0;
       if (current > 0) {
         final updated = current - 1;
-        await prefs.setInt(prefKeyProCredits, updated);
+        if (!await prefs.setInt(prefKeyProCredits, updated)) {
+          throw StateError('Ödül hakkı tüketimi kaydedilemedi.');
+        }
         proCreditsNotifier.value = updated;
         debugPrint(
           'ProServerRewardService: 1 Pro hak kullanıldı. Kalan: $updated',
@@ -69,7 +64,8 @@ class ProServerRewardService {
         return true;
       }
       return false;
-    } catch (_) {
+    } catch (error, stackTrace) {
+      debugPrint('Ödül hakkı tüketilemedi: $error\n$stackTrace');
       if (proCreditsNotifier.value > 0) {
         proCreditsNotifier.value -= 1;
         return true;
@@ -78,7 +74,7 @@ class ProServerRewardService {
     }
   }
 
-  /// Pro sunucu modunun aktif olup olmadığını kontrol eder.
+  /// Geçiş reklamı muafiyetinin aktif olup olmadığını kontrol eder.
   Future<bool> isProServerActive() async {
     final credits = await getCredits();
     return credits > 0;

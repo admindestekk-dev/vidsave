@@ -177,13 +177,8 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
     _focusNode.unfocus();
 
     try {
-      // Apply the shared rewarded-ad policy before downloading a search result.
-      await AdmobService.instance.showRewardedAdOrBypass(
-        onRewardEarned: () async {
-          if (!mounted) return;
-          await _executeServerDownload(rawUrl, type);
-        },
-      );
+      if (!mounted) return;
+      await _executeServerDownload(rawUrl, type);
     } catch (e) {
       debugPrint('QuickDownloadWindow execution error: $e');
       if (!mounted) return;

@@ -133,6 +133,8 @@ class _BatchDownloadScreenState extends State<BatchDownloadScreen> {
       return;
     }
 
+    await AdmobService.instance.recordDownloadStart();
+    if (!mounted) return;
     await _executeQueueDownload(filledIndices);
   }
 
@@ -157,8 +159,6 @@ class _BatchDownloadScreenState extends State<BatchDownloadScreen> {
     final effectiveDownloader =
         widget.downloader ?? MediaDownloader(dioClient: AppDio.instance);
 
-    var batchRecorded = false;
-    int? batchOperationCount;
     AdmobService.instance.beginBatch();
     try {
       for (int step = 0; step < activeIndices.length; step++) {
@@ -204,11 +204,6 @@ class _BatchDownloadScreenState extends State<BatchDownloadScreen> {
             countForInterstitial: false,
           );
 
-          if (!batchRecorded) {
-            batchRecorded = true;
-            batchOperationCount = await AdmobService.instance
-                .recordSuccessfulOperation(showInterstitial: false);
-          }
           final fileName = downloadedFile.path
               .split(Platform.pathSeparator)
               .last;
@@ -262,13 +257,6 @@ class _BatchDownloadScreenState extends State<BatchDownloadScreen> {
         ),
       ),
     );
-    if (batchOperationCount != null && batchOperationCount % 3 == 0) {
-      unawaited(
-        AdmobService.instance.showInterstitialAd(
-          successfulOperations: batchOperationCount,
-        ),
-      );
-    }
   }
 
   @override

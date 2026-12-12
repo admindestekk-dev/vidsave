@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
@@ -7,7 +5,7 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'admob_service.dart';
 import 'services/ad_shield_service.dart';
 
-/// AdMob ve Google Play politikalarına tam uyumlu standart Banner Reklam Bileşeni.
+/// Uyarlanabilir banner reklam bileşeni.
 ///
 /// Özellikler:
 /// - AdShield engeli altında reklam isteği göndermez ve tamamen gizlenir.
@@ -17,12 +15,10 @@ import 'services/ad_shield_service.dart';
 class AdmobBannerWidget extends StatefulWidget {
   const AdmobBannerWidget({
     super.key,
-    this.adSize = AdSize.banner,
     this.showBadge = true,
     this.margin = const EdgeInsets.symmetric(vertical: 8),
   });
 
-  final AdSize adSize;
   final bool showBadge;
   final EdgeInsetsGeometry margin;
 
@@ -35,18 +31,11 @@ class _AdmobBannerWidgetState extends State<AdmobBannerWidget> {
   bool _isLoaded = false;
   bool _isSuppressed = false;
   int _loadGeneration = 0;
+  int? _requestedWidth;
 
-  @override
-  void initState() {
-    super.initState();
-    _checkAdShieldAndLoad();
-  }
-
-  Future<void> _checkAdShieldAndLoad() async {
+  Future<void> _checkAdShieldAndLoad(int width) async {
     final generation = ++_loadGeneration;
-    if (!AdmobService.enableAds ||
-        kIsWeb ||
-        (!Platform.isAndroid && !Platform.isIOS)) {
+    if (!AdmobService.enableAds || !AdmobService.supportsAds) {
       return;
     }
     if (AdmobService.instance.isRunningInTest) return;
@@ -77,18 +66,28 @@ class _AdmobBannerWidgetState extends State<AdmobBannerWidget> {
       return;
     }
 
-    _loadBannerAd();
+    final size = await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(
+      width,
+    );
+    if (!mounted || generation != _loadGeneration) return;
+    if (size == null) {
+      debugPrint('AdmobBannerWidget: Uyarlanabilir banner boyutu alınamadı.');
+      return;
+    }
+    _loadBannerAd(size);
   }
 
-  void _loadBannerAd() {
+  void _loadBannerAd(AnchoredAdaptiveBannerAdSize size) {
     _bannerAd?.dispose();
     final ad = BannerAd(
       adUnitId: AdmobService.bannerAdUnitId,
-      size: widget.adSize,
+      size: size,
       request: const AdRequest(),
       listener: BannerAdListener(
         onAdClicked: (ad) {
-          debugPrint('AdmobBannerWidget: Banner tıklandı, AdShieldService kaydı alınıyor.');
+          debugPrint(
+            'AdmobBannerWidget: Banner tıklandı, AdShieldService kaydı alınıyor.',
+          );
           AdShieldService.instance.registerAdClick().then((newlyBlocked) {
             if (newlyBlocked && mounted) {
               setState(() {
@@ -131,6 +130,7 @@ class _AdmobBannerWidgetState extends State<AdmobBannerWidget> {
 
   @override
   void dispose() {
+    _loadGeneration++;
     _bannerAd?.dispose();
     _bannerAd = null;
     super.dispose();
@@ -139,9 +139,7 @@ class _AdmobBannerWidgetState extends State<AdmobBannerWidget> {
   @override
   Widget build(BuildContext context) {
     if (!AdmobService.enableAds ||
-        _isSuppressed ||
-        !_isLoaded ||
-        _bannerAd == null ||
+        (!AdmobService.supportsAds && !AdmobService.instance.isRunningInTest) ||
         kIsWeb ||
         AdmobService.instance.isRunningInTest) {
       return const SizedBox.shrink();
@@ -149,48 +147,72 @@ class _AdmobBannerWidgetState extends State<AdmobBannerWidget> {
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return Container(
-      margin: widget.margin,
-      alignment: Alignment.center,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (widget.showBadge) ...[
-            Padding(
-              padding: const EdgeInsets.only(bottom: 3),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isDark ? Colors.white10 : Colors.black12,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      'REKLAM',
-                      style: TextStyle(
-                        fontSize: 9,
-                        letterSpacing: 0.6,
-                        fontWeight: FontWeight.w700,
-                        color: isDark ? Colors.white38 : Colors.black45,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final margin = widget.margin.resolve(Directionality.of(context));
+        final availableWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        final width = (availableWidth - margin.horizontal).floor();
+        if (width > 0 && width != _requestedWidth) {
+          _requestedWidth = width;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || _requestedWidth != width) return;
+            setState(() {
+              _isLoaded = false;
+              _bannerAd?.dispose();
+              _bannerAd = null;
+            });
+            _checkAdShieldAndLoad(width);
+          });
+        }
+        if (_isSuppressed || !_isLoaded || _bannerAd == null) {
+          return const SizedBox.shrink();
+        }
+        return Container(
+          margin: widget.margin,
+          alignment: Alignment.center,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.showBadge) ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 3),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDark ? Colors.white10 : Colors.black12,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          'REKLAM',
+                          style: TextStyle(
+                            fontSize: 9,
+                            letterSpacing: 0.6,
+                            fontWeight: FontWeight.w700,
+                            color: isDark ? Colors.white38 : Colors.black45,
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                ],
+                ),
+              ],
+              SizedBox(
+                width: _bannerAd!.size.width.toDouble(),
+                height: _bannerAd!.size.height.toDouble(),
+                child: AdWidget(ad: _bannerAd!),
               ),
-            ),
-          ],
-          SizedBox(
-            width: _bannerAd!.size.width.toDouble(),
-            height: _bannerAd!.size.height.toDouble(),
-            child: AdWidget(ad: _bannerAd!),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

@@ -7,14 +7,14 @@ import io.flutter.plugin.common.MethodChannel
 object AdOperationCounter {
     private const val CHANNEL = "vidsave/ad_operation_counter"
     private const val PREFERENCES = "ad_frequency"
-    private const val COUNT = "successful_operations"
+    private const val COUNT = "started_operations"
 
     fun register(context: Context, engine: FlutterEngine) {
         MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
                 try {
                     when (call.method) {
-                        "recordSuccess" -> result.success(recordSuccess(context))
+                        "recordStart" -> result.success(recordStart(context))
                         "getCount" -> result.success(getCount(context))
                         else -> result.notImplemented()
                     }
@@ -25,11 +25,11 @@ object AdOperationCounter {
     }
 
     @Synchronized
-    private fun recordSuccess(context: Context): Long {
+    private fun recordStart(context: Context): Long {
         val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
         val next = preferences.getLong(COUNT, 0L) + 1
         check(preferences.edit().putLong(COUNT, next).commit()) {
-            "Could not persist successful operation count"
+            "Could not persist started operation count"
         }
         return next
     }

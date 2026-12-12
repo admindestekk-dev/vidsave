@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'admob_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -75,12 +76,18 @@ class FirebaseNotificationService {
       await _setupLocalNotificationChannel();
 
       // 4. Bildirim izni iste (Android 13+ ve iOS)
-      final settings = await _fcm.requestPermission(
-        alert: true,
-        badge: true,
-        sound: true,
-        provisional: false,
-      );
+      await AdmobService.instance.beginPermissionRequest();
+      late final NotificationSettings settings;
+      try {
+        settings = await _fcm.requestPermission(
+          alert: true,
+          badge: true,
+          sound: true,
+          provisional: false,
+        );
+      } finally {
+        AdmobService.instance.endPermissionRequest();
+      }
 
       debugPrint(
         'FirebaseNotificationService: FCM Bildirim İzni Durumu: ${settings.authorizationStatus}',

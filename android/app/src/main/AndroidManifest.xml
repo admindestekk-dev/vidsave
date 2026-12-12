@@ -83,10 +83,10 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
-        <!-- Google AdMob Application ID (Google Sample App ID) -->
+        <!-- Google AdMob Application ID -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-3940256099942544~3347511713"/>
+            android:value="ca-app-pub-1211474549569251~2712754122"/>
 
         <!-- Firebase Cloud Messaging Bildirim Yapılandırması -->
         <meta-data

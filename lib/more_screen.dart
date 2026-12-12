@@ -8,7 +8,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'auth_service.dart';
-import 'admob_banner_widget.dart';
 import 'admob_service.dart';
 import 'backend_media_resolver.dart';
 import 'backend_settings.dart';
@@ -123,6 +122,7 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
       _externalOverlayError = null;
     });
 
+    await AdmobService.instance.beginPermissionRequest();
     try {
       if (enabled &&
           !kIsWeb &&
@@ -139,6 +139,7 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
         await ExternalAppDownloadOverlay.stop();
       } else if (!status.hasRequiredPermissions) {
         _enableOverlayAfterPermissions = true;
+        AdmobService.instance.skipNextResumeAd();
         await ExternalAppDownloadOverlay.requestNextPermission();
       } else {
         await ExternalAppDownloadOverlay.start();
@@ -150,6 +151,7 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
         _externalOverlayError = 'Dış uygulama düğmesi ayarlanamadı: $error';
       });
     } finally {
+      AdmobService.instance.endPermissionRequest();
       if (mounted) setState(() => _externalOverlayLoading = false);
     }
   }
@@ -822,13 +824,6 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
                 onTap: () => _confirmDeleteAccount(context),
               ),
               const Divider(),
-              if (AdmobService.enableAds) ...[
-                const SizedBox(height: 12),
-                const AdmobBannerWidget(
-                  margin: EdgeInsets.symmetric(vertical: 6),
-                ),
-              ],
-
               // =============================================================
               // 2. GİZLİ TEKNİK AYARLAR (yalnızca 5 dokunuştan sonra görünür)
               // =============================================================
@@ -1144,6 +1139,7 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
               TextButton(
                 onPressed: () async {
                   try {
+                    AdmobService.instance.skipNextResumeAd();
                     await ExternalAppDownloadOverlay.openNotificationSettings();
                   } catch (error) {
                     if (!mounted) return;

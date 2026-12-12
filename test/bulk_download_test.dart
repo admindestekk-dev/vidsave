@@ -171,7 +171,7 @@ void main() {
       await _waitForBulkCompletion(tester);
       expect(find.textContaining('2/2 Başarılı'), findsOneWidget);
       expect(
-        (await SharedPreferences.getInstance()).getInt('ad_successful_operations'),
+        (await SharedPreferences.getInstance()).getInt('ad_started_operations'),
         1,
       );
       expect(

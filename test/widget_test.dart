@@ -47,6 +47,7 @@ void main() {
     expect(find.byType(VidSaveBrandTitle), findsOneWidget);
     expect(find.byType(Image), findsWidgets);
     expect(find.byType(BottomNavigationBar), findsOneWidget);
+    expect(find.byKey(const ValueKey('watch_pro_reward_button')), findsOneWidget);
     expect(
       tester
           .widget<BottomNavigationBar>(find.byType(BottomNavigationBar))

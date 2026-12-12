@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vid_downloader_app/admob_service.dart';
 import 'package:vid_downloader_app/backend_settings.dart';
@@ -116,6 +117,7 @@ class _MockDownloader extends MediaDownloader {
 
 void main() {
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     AdmobService.instance.disableAdsForTesting = true;
     DownloadManager.instance.clearAllTasks();
   });

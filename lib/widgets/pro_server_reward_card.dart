@@ -4,8 +4,7 @@ import '../admob_service.dart';
 import '../services/micro_toast.dart';
 import '../services/pro_server_reward_service.dart';
 
-/// Ana Ekranda (HomeScreen) yer alan ve kullanıcının kısa bir ödüllü test videosu izleyerek
-/// 3 indirme boyunca Pro Sunucuyu ve reklamsız modu aktif etmesini sağlayan ödül kartı.
+/// Offers three completed downloads without interstitial ads as a reward.
 class ProServerRewardCard extends StatefulWidget {
   const ProServerRewardCard({
     super.key,
@@ -24,7 +23,11 @@ class _ProServerRewardCardState extends State<ProServerRewardCard> {
   @override
   void initState() {
     super.initState();
-    if (AdmobService.enableAds) ProServerRewardService.instance.init();
+    if (AdmobService.enableAds) {
+      ProServerRewardService.instance.init().catchError((Object error, StackTrace stackTrace) {
+        debugPrint('Ödül hakları okunamadı: $error\n$stackTrace');
+      });
+    }
   }
 
   Future<void> _handleWatchAd() async {
@@ -34,22 +37,30 @@ class _ProServerRewardCardState extends State<ProServerRewardCard> {
     try {
       await AdmobService.instance.showProServerRewardAd(
         onRewardEarned: () async {
-          final updatedCredits = await ProServerRewardService.instance
-              .addCredits(3);
-          if (!mounted) return;
-          showMicroToast(
-            context,
-            message:
-                '🎉 Tebrikler! 3 indirme boyunca Pro Sunucu aktif edildi! (Toplam hak: $updatedCredits)',
-            isSuccess: true,
-          );
+          try {
+            final updatedCredits = await ProServerRewardService.instance
+                .addCredits(3);
+            if (!mounted) return;
+            showMicroToast(
+              context,
+              message:
+                  '3 başarılı indirme boyunca geçiş reklamı gösterilmeyecek. (Toplam hak: $updatedCredits)',
+              isSuccess: true,
+            );
+          } catch (error, stackTrace) {
+            debugPrint('Ödül kaydedilemedi: $error\n$stackTrace');
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Ödül kaydedilemedi.')),
+            );
+          }
         },
         onAdDismissedWithoutReward: () {
           if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text(
-                'Pro hak kazanmak için videoyu sonuna kadar izlemelisiniz.',
+                'Ödülü kazanmak için reklamı tamamlamalısınız.',
               ),
               duration: Duration(seconds: 3),
             ),
@@ -78,7 +89,10 @@ class _ProServerRewardCardState extends State<ProServerRewardCard> {
 
   @override
   Widget build(BuildContext context) {
-    if (!AdmobService.enableAds) return const SizedBox.shrink();
+    if (!AdmobService.enableAds ||
+        (!AdmobService.supportsAds && !AdmobService.instance.isRunningInTest)) {
+      return const SizedBox.shrink();
+    }
     final isDark = Theme.of(context).brightness == Brightness.dark;
     const neonOrange = Color(0xFFFF5436);
     const cyanAccent = Color(0xFF20B8C5);
@@ -127,7 +141,7 @@ class _ProServerRewardCardState extends State<ProServerRewardCard> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '1 Kısa Video İzle, 3 İndirme Boyunca Pro Sunucuyu Aktif Et!',
+                        'Reklam izle, 3 başarılı indirme boyunca geçiş reklamı görme!',
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w800,
@@ -173,8 +187,8 @@ class _ProServerRewardCardState extends State<ProServerRewardCard> {
                       Expanded(
                         child: Text(
                           isProActive
-                              ? 'Pro Sunucu Aktif • Kalan Hak: $credits İndirme'
-                              : 'Standart Sunucu • Videoyu izleyin, anında Pro hıza geçin!',
+                              ? 'Geçiş reklamı muafiyeti • Kalan: $credits indirme'
+                              : 'İsteğe bağlı: Reklamı tamamlayarak ödül kazanın.',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -210,7 +224,7 @@ class _ProServerRewardCardState extends State<ProServerRewardCard> {
                 label: Text(
                   _isLoading
                       ? 'Reklam Hazırlanıyor…'
-                      : 'VİDEOYU İZLE & PRO\'YU AÇ (+3 HAK)',
+                      : 'REKLAMI İZLE (+3 İNDİRME)',
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w800,

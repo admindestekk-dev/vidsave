@@ -45,6 +45,7 @@ import 'services/unified_download_engine.dart';
 import 'firebase_notification_service.dart';
 import 'services/app_update_service.dart';
 import 'services/update_dialog.dart';
+import 'widgets/pro_server_reward_card.dart';
 
 const MethodChannel _externalShareDownloadChannel = MethodChannel(
   'vidsave/external_share_download',
@@ -111,7 +112,7 @@ Future<void> _runExternalShareDownloads() async {
           rawUrl: url,
           type: downloadType,
           showSystemNotifications: false,
-          showInterstitialOnCompletion: false,
+          showInterstitialAtStart: false,
           onProgress: (_, _, progress, speed, _) {
             final percent = progress == null
                 ? null
@@ -163,7 +164,6 @@ Future<void> _runExternalShareDownloads() async {
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  AdmobService.instance.startSession();
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
   // Olası beklenmeyen asenkron veya UI hatalarında uygulamanın beyaz ekranda donup kalmasını önle
@@ -242,6 +242,7 @@ class _MyAppState extends State<MyApp> {
   Future<void> _requestNotificationPermission() async {
     if (!Platform.isAndroid) return;
 
+    await AdmobService.instance.beginPermissionRequest();
     try {
       final preferences = await SharedPreferences.getInstance();
       if (preferences.getBool(_notificationPermissionRequestedKey) == true) {
@@ -262,6 +263,8 @@ class _MyAppState extends State<MyApp> {
       }
     } catch (error, stackTrace) {
       debugPrint('Bildirim izni istenemedi: $error\n$stackTrace');
+    } finally {
+      AdmobService.instance.endPermissionRequest();
     }
   }
 
@@ -374,6 +377,8 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
       widget.mediaDownloader ?? MediaDownloader();
 
   Timer? _clipboardPollingTimer;
+  bool _wasBackgrounded = false;
+  bool _showingResumeTransition = false;
 
   @override
   void initState() {
@@ -413,12 +418,34 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Kullanıcı Instagram veya TikTok'tan link kopyalayıp uygulamaya geri döndüğünde (resumed)
-    if (state == AppLifecycleState.resumed) {
-      _checkClipboard(checkOverlayRequest: true);
-      unawaited(AdmobService.instance.showAppOpenAdIfAvailable());
-      unawaited(ReviewService.instance.requestPendingReview());
+    if (state == AppLifecycleState.paused) {
+      _wasBackgrounded = true;
+      AdmobService.instance.noteAppBackgrounded();
     }
+    if (state == AppLifecycleState.resumed) {
+      final showAd = _wasBackgrounded &&
+          !AdmobService.instance.consumeResumeAdSuppression();
+      _wasBackgrounded = false;
+      unawaited(_handleResume(showAd));
+    }
+  }
+
+  Future<void> _handleResume(bool showAd) async {
+    if (showAd &&
+        !_isClipboardPromptShowing &&
+        !_isCheckingClipboard &&
+        AdmobService.instance.canAttemptAppOpen) {
+      setState(() => _showingResumeTransition = true);
+      try {
+        await WidgetsBinding.instance.endOfFrame;
+        if (mounted) await AdmobService.instance.showAppOpenAdIfAvailable();
+      } finally {
+        if (mounted) setState(() => _showingResumeTransition = false);
+      }
+    }
+    if (!mounted) return;
+    await _checkClipboard(checkOverlayRequest: true);
+    if (mounted) await ReviewService.instance.requestPendingReview();
   }
 
   bool _hasCheckedUpdateThisSession = false;
@@ -447,7 +474,12 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
 
   /// Pano içeriğini ve dış overlay isteğini kontrol eder.
   Future<void> _checkClipboard({bool checkOverlayRequest = false}) async {
-    if (_isCheckingClipboard || _isClipboardPromptShowing) return;
+    if (_isCheckingClipboard ||
+        _isClipboardPromptShowing ||
+        _showingResumeTransition ||
+        AdmobService.instance.isShowingFullScreenAd) {
+      return;
+    }
     _isCheckingClipboard = true;
     try {
       // 1. Dış overlay butonundan gelen doğrudan bir bağlantı var mı?
@@ -510,15 +542,11 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
         allowUrlInput: allowUrlInput,
         resolver: _mediaResolver,
         onFormatSelected: (kind, selectedUrl) async {
-          await AdmobService.instance.showRewardedAdOrBypass(
-            onRewardEarned: () async {
-              if (!mounted) return;
-              await _executeDownloadFromFormatSheet(
-                selectedUrl: selectedUrl,
-                kind: kind,
-                returnToSourceApp: returnToSourceApp,
-              );
-            },
+          if (!mounted) return;
+          await _executeDownloadFromFormatSheet(
+            selectedUrl: selectedUrl,
+            kind: kind,
+            returnToSourceApp: returnToSourceApp,
           );
         },
       );
@@ -621,6 +649,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
   }
 
   Future<void> _requestMediaPermission() async {
+    await AdmobService.instance.beginPermissionRequest();
     try {
       await _library.requestPermission();
     } catch (error, stackTrace) {
@@ -632,6 +661,8 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
           context: ErrorDescription('while requesting media library access'),
         ),
       );
+    } finally {
+      AdmobService.instance.endPermissionRequest();
     }
   }
 
@@ -667,7 +698,18 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
     return PopScope(
       canPop: _selectedIndex == _homeIndex,
       onPopInvokedWithResult: _handlePop,
-      child: _buildScaffold(context),
+      child: Stack(
+        children: [
+          _buildScaffold(context),
+          if (_showingResumeTransition)
+            const Positioned.fill(
+              child: ColoredBox(
+                color: Color(0xFF0D1117),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -729,57 +771,66 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
           ),
         ],
       ),
-      bottomNavigationBar: LayoutBuilder(
-        builder: (context, constraints) {
-          final items = [
-            BottomNavigationBarItem(
-              icon: const Icon(Icons.lock_outline_rounded),
-              activeIcon: const Icon(Icons.lock_rounded),
-              label: l10n.text('private_vault'),
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (AdmobService.enableAds && _selectedIndex != _vaultIndex)
+            const AdmobBannerWidget(
+              margin: EdgeInsets.only(top: 4, bottom: 12),
             ),
-            BottomNavigationBarItem(
-              icon: const Icon(Icons.download_outlined),
-              activeIcon: const Icon(Icons.download_rounded),
-              label: l10n.text('nav_download'),
-            ),
-            BottomNavigationBarItem(
-              icon: const Icon(Icons.layers_outlined),
-              activeIcon: const Icon(Icons.layers_rounded),
-              label: l10n.text('nav_bulk_download'),
-            ),
-            BottomNavigationBarItem(
-              icon: const Icon(Icons.grid_view_rounded),
-              activeIcon: const Icon(Icons.grid_view_rounded),
-              label: l10n.text('nav_more'),
-            ),
-          ];
-          var maxLabelWidth = 0.0;
-          for (final item in items) {
-            final painter = TextPainter(
-              text: TextSpan(
-                text: item.label,
-                style: DefaultTextStyle.of(context).style.copyWith(fontSize: 12),
-              ),
-              textDirection: Directionality.of(context),
-            )..layout();
-            if (painter.width > maxLabelWidth) maxLabelWidth = painter.width;
-            painter.dispose();
-          }
-          final fontSize = maxLabelWidth > 0
-              ? (12 * (constraints.maxWidth / items.length - 4) / maxLabelWidth)
-                    .clamp(1.0, 12.0)
-              : 12.0;
-          return BottomNavigationBar(
-            currentIndex: _selectedIndex,
-            onTap: _onDestinationSelected,
-            type: BottomNavigationBarType.fixed,
-            selectedItemColor: Theme.of(context).primaryColor,
-            unselectedItemColor: const Color(0xFF87949D),
-            selectedFontSize: fontSize,
-            unselectedFontSize: fontSize,
-            items: items,
-          );
-        },
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final items = [
+                BottomNavigationBarItem(
+                  icon: const Icon(Icons.lock_outline_rounded),
+                  activeIcon: const Icon(Icons.lock_rounded),
+                  label: l10n.text('private_vault'),
+                ),
+                BottomNavigationBarItem(
+                  icon: const Icon(Icons.download_outlined),
+                  activeIcon: const Icon(Icons.download_rounded),
+                  label: l10n.text('nav_download'),
+                ),
+                BottomNavigationBarItem(
+                  icon: const Icon(Icons.layers_outlined),
+                  activeIcon: const Icon(Icons.layers_rounded),
+                  label: l10n.text('nav_bulk_download'),
+                ),
+                BottomNavigationBarItem(
+                  icon: const Icon(Icons.grid_view_rounded),
+                  activeIcon: const Icon(Icons.grid_view_rounded),
+                  label: l10n.text('nav_more'),
+                ),
+              ];
+              var maxLabelWidth = 0.0;
+              for (final item in items) {
+                final painter = TextPainter(
+                  text: TextSpan(
+                    text: item.label,
+                    style: DefaultTextStyle.of(context).style.copyWith(fontSize: 12),
+                  ),
+                  textDirection: Directionality.of(context),
+                )..layout();
+                if (painter.width > maxLabelWidth) maxLabelWidth = painter.width;
+                painter.dispose();
+              }
+              final fontSize = maxLabelWidth > 0
+                  ? (12 * (constraints.maxWidth / items.length - 4) / maxLabelWidth)
+                        .clamp(1.0, 12.0)
+                  : 12.0;
+              return BottomNavigationBar(
+                currentIndex: _selectedIndex,
+                onTap: _onDestinationSelected,
+                type: BottomNavigationBarType.fixed,
+                selectedItemColor: Theme.of(context).primaryColor,
+                unselectedItemColor: const Color(0xFF87949D),
+                selectedFontSize: fontSize,
+                unselectedFontSize: fontSize,
+                items: items,
+              );
+            },
+          ),
+        ],
       ),
     );
   }
@@ -885,15 +936,11 @@ class _DownloadPageState extends State<_DownloadPage> {
 
     _tileFocusNodes[platform.label]?.unfocus();
 
-    await AdmobService.instance.showRewardedAdOrBypass(
-      onRewardEarned: () async {
-        if (!mounted) return;
-        await _executeDownloadFromTile(
-          platform: platform,
-          source: source,
-          kind: kind,
-        );
-      },
+    if (!mounted) return;
+    await _executeDownloadFromTile(
+      platform: platform,
+      source: source,
+      kind: kind,
     );
   }
 
@@ -1219,9 +1266,7 @@ class _DownloadPageState extends State<_DownloadPage> {
             ),
             if (AdmobService.enableAds) ...[
               const SizedBox(height: 16),
-              const AdmobBannerWidget(
-                margin: EdgeInsets.symmetric(vertical: 4),
-              ),
+              const ProServerRewardCard(),
             ],
             const SizedBox(height: 20),
             Text(
@@ -2479,12 +2524,7 @@ class _PlatformSearchDownloadModalState
   Future<void> _startDownloadMusicItem(SearchResultItem item) async {
     if (checkAndShowYouTubeRestriction(context, item.url)) return;
 
-    // Apply the shared rewarded-ad policy before downloading a search result.
-    await AdmobService.instance.showRewardedAdOrBypass(
-      onRewardEarned: () async {
-        await _executeDownloadMusicItem(item);
-      },
-    );
+    await _executeDownloadMusicItem(item);
   }
 
   Future<void> _executeDownloadMusicItem(SearchResultItem item) async {
@@ -2603,11 +2643,7 @@ class _PlatformSearchDownloadModalState
       return;
     }
 
-    await AdmobService.instance.showRewardedAdOrBypass(
-      onRewardEarned: () async {
-        await _executeDownloadQuality(quality, text, parsed, isUrl);
-      },
-    );
+    await _executeDownloadQuality(quality, text, parsed, isUrl);
   }
 
   Future<void> _executeDownloadQuality(

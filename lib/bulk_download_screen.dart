@@ -108,12 +108,9 @@ class _BulkDownloadScreenState extends State<BulkDownloadScreen> {
 
     _focusNode.unfocus();
 
-    await AdmobService.instance.showRewardedAdOrBypass(
-      onRewardEarned: () async {
-        if (!mounted) return;
-        await _executeBulkDownload(urls);
-      },
-    );
+    await AdmobService.instance.recordDownloadStart();
+    if (!mounted) return;
+    await _executeBulkDownload(urls);
   }
 
   Future<void> _executeBulkDownload(List<String> urls) async {
@@ -126,8 +123,6 @@ class _BulkDownloadScreenState extends State<BulkDownloadScreen> {
           '1/$_totalCount ${_selectedKind == DownloadKind.audio ? "MP3" : "Video"} İndiriliyor…';
     });
 
-    var batchRecorded = false;
-    int? batchOperationCount;
     AdmobService.instance.beginBatch();
     try {
       // İsteğe bağlı backend /api/toplu-indir çağrısı
@@ -179,11 +174,6 @@ class _BulkDownloadScreenState extends State<BulkDownloadScreen> {
             countForInterstitial: false,
           );
 
-          if (!batchRecorded) {
-            batchRecorded = true;
-            batchOperationCount = await AdmobService.instance
-                .recordSuccessfulOperation(showInterstitial: false);
-          }
           final fileName = file.path.split(Platform.pathSeparator).last;
           currentItem.title = fileName;
 
@@ -220,13 +210,6 @@ class _BulkDownloadScreenState extends State<BulkDownloadScreen> {
           'Toplu İndirme Tamamlandı! ($successCount/$_totalCount Başarılı)';
     });
 
-    if (batchOperationCount != null && batchOperationCount % 3 == 0) {
-      unawaited(
-        AdmobService.instance.showInterstitialAd(
-          successfulOperations: batchOperationCount,
-        ),
-      );
-    }
   }
 
   @override

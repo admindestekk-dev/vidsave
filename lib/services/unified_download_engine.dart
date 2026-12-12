@@ -126,13 +126,18 @@ class UnifiedDownloadEngine {
     MediaDownloader? fallbackDownloader,
     bool showSystemNotifications = true,
     bool countForInterstitial = true,
-    bool showInterstitialOnCompletion = true,
+    bool showInterstitialAtStart = true,
   }) async {
     final extractedUrl = ClipboardAutoDownloadService.extractUrl(rawUrl);
     final urlToDownload = (extractedUrl != null && extractedUrl.isNotEmpty)
         ? extractedUrl
         : rawUrl.trim();
     ensureNotYouTubeUrl(urlToDownload);
+    if (countForInterstitial) {
+      await AdmobService.instance.recordDownloadStart(
+        showInterstitial: showInterstitialAtStart,
+      );
+    }
     final cleanUrl = evrenselTemizUrl(urlToDownload);
     final targetUrl = cleanUrl.isNotEmpty ? cleanUrl : urlToDownload;
     final isAudio =
@@ -400,11 +405,6 @@ class UnifiedDownloadEngine {
 
           await ReviewService.instance.recordSuccessfulDownload();
 
-          if (countForInterstitial) {
-            await AdmobService.instance.recordSuccessfulOperation(
-              showInterstitial: showInterstitialOnCompletion,
-            );
-          }
           return downloadedFile;
         } catch (serverStreamErr) {
           if (isInstagram) rethrow;
@@ -599,11 +599,6 @@ class UnifiedDownloadEngine {
 
       await ReviewService.instance.recordSuccessfulDownload();
 
-      if (countForInterstitial) {
-        await AdmobService.instance.recordSuccessfulOperation(
-          showInterstitial: showInterstitialOnCompletion,
-        );
-      }
       return targetDownloadedFile;
     } catch (e) {
       DownloadManager.instance.failTask(taskId);
