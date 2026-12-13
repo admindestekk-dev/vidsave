@@ -86,6 +86,7 @@ class AdmobService {
 
   Future<void> beginPermissionRequest() async {
     _permissionRequests++;
+    await initialize();
     final activeAd = _fullScreenAdDone;
     if (activeAd != null) await activeAd.future;
   }
@@ -221,8 +222,13 @@ class AdmobService {
 
   Future<void> _initializeSdk() async {
     try {
-      // Apply request configuration before SDK initialization and before the
-      // first ad request.
+      await WidgetsBinding.instance.endOfFrame;
+      await gatherConsentIfRequired();
+      if (!_canRequestAds) {
+        debugPrint('AdmobService: Reklam isteği için rıza henüz uygun değil.');
+        return;
+      }
+
       await MobileAds.instance.updateRequestConfiguration(
         RequestConfiguration(
           testDeviceIds: !kReleaseMode && umpTestDeviceId.isNotEmpty
@@ -230,11 +236,6 @@ class AdmobService {
               : const <String>[],
         ),
       );
-      await gatherConsentIfRequired();
-      if (!_canRequestAds) {
-        debugPrint('AdmobService: Reklam isteği için rıza henüz uygun değil.');
-        return;
-      }
       await MobileAds.instance.initialize();
       _isInitialized = true;
       unawaited(loadRewardedAd());
@@ -514,8 +515,6 @@ class AdmobService {
 
   @visibleForTesting
   Future<void> showConsentFormIfAvailable() async {
-    if (!await ConsentInformation.instance.isConsentFormAvailable()) return;
-
     await ConsentForm.loadAndShowConsentFormIfRequired((formError) {
       if (formError != null) {
         debugPrint(

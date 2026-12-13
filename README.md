@@ -143,15 +143,12 @@ authentication. Respect each platform's terms of service.
 
 ## AdMob international consent testing
 
-`AdmobService.enableAds` in `lib/admob_service.dart` is `false` for the closed
-test. Set it to `true` and rebuild to enable ads and the Pro reward card.
-While disabled, downloads bypass rewarded ads and the reward card is hidden
-without granting free Pro credits.
-
-The app currently uses Google's official sample AdMob app IDs and test ad-unit
-IDs. When enabled, these request test ads; they do not serve paid production
-ads. UMP consent is updated before ad requests, and a privacy-options entry
-point is shown in settings when Google's UMP configuration requires one.
+Android ads are enabled with production ad-unit IDs. UMP updates consent before
+initializing Mobile Ads, displays a form when required, and checks
+`canRequestAds()` before initializing or requesting ads. If the update or form
+fails, UMP's previously stored consent status determines whether ads can be
+requested; otherwise ads remain disabled. A privacy-options entry point is shown
+in settings when Google's UMP configuration requires one.
 
 To simulate a regulated region on a test device, obtain its hashed ID from the
 Google Mobile Ads/UMP debug logs and run a debug build:
@@ -162,9 +159,9 @@ flutter run --dart-define=VIDSAVE_UMP_TEST_DEVICE_ID=<hashed-device-id> --dart-d
 
 `VIDSAVE_UMP_DEBUG_GEOGRAPHY` accepts `eea`, `regulated-us`, or `other`. UMP
 geography simulation applies only to the listed test device and debug builds.
-For production, create the app and ad units in AdMob, replace the sample app
-IDs in the Android manifest and iOS `Info.plist`, configure the appropriate
-consent messages in AdMob Privacy & messaging, and use the real ad-unit IDs.
+For production, publish the GDPR and applicable US state consent messages in
+AdMob Privacy & messaging. The app does not force a geography in production;
+UMP determines which message is applicable.
 Ad delivery and fill rates in each country depend on the AdMob account, app
 configuration, and available inventory; they cannot be guaranteed by client
 code alone.

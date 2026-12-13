@@ -19,15 +19,16 @@ void main() {
       SharedPreferences.setMockInitialValues({});
     });
 
-    test('does not show a consent form when none is available', () async {
+    test('lets UMP decide whether a consent form is required', () async {
       const channel = MethodChannel('plugins.flutter.io/google_mobile_ads/ump');
       final calls = <String>[];
       final messenger = TestDefaultBinaryMessengerBinding
           .instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(channel, (call) async {
         calls.add(call.method);
-        if (call.method == 'ConsentInformation#isConsentFormAvailable') {
-          return false;
+        if (call.method ==
+            'UserMessagingPlatform#loadAndShowConsentFormIfRequired') {
+          return null;
         }
         fail('Unexpected UMP method: ${call.method}');
       });
@@ -35,7 +36,7 @@ void main() {
 
       await AdmobService.instance.showConsentFormIfAvailable();
 
-      expect(calls, ['ConsentInformation#isConsentFormAvailable']);
+      expect(calls, ['UserMessagingPlatform#loadAndShowConsentFormIfRequired']);
     });
 
     test('waits for the available consent form to close', () async {
@@ -46,8 +47,6 @@ void main() {
           .instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(channel, (call) async {
         switch (call.method) {
-          case 'ConsentInformation#isConsentFormAvailable':
-            return true;
           case 'UserMessagingPlatform#loadAndShowConsentFormIfRequired':
             formOpened.complete();
             await formClosed.future;
