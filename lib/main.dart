@@ -275,10 +275,8 @@ class _MyAppState extends State<MyApp> {
       builder: (context, currentThemeMode, _) {
         final isDark = currentThemeMode == ThemeMode.dark;
         final systemOverlayStyle = SystemUiOverlayStyle(
-          statusBarColor: Colors.transparent,
           statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
           statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
-          systemNavigationBarColor: Colors.transparent,
           systemNavigationBarIconBrightness: isDark
               ? Brightness.light
               : Brightness.dark,

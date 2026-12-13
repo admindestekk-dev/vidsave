@@ -73,7 +73,7 @@ void main() {
       );
     });
 
-    testWidgets('navigation bar stays transparent when the theme changes', (
+    testWidgets('system bar icons follow the theme without setting bar colors', (
       tester,
     ) async {
       final styles = <Map<Object?, Object?>>[];
@@ -97,8 +97,10 @@ void main() {
       await tester.pump();
       expect(
         styles.last['systemNavigationBarColor'],
-        Colors.transparent.toARGB32(),
+        isNull,
       );
+      expect(styles.last['statusBarColor'], isNull);
+      expect(styles.last['statusBarIconBrightness'], 'Brightness.light');
       expect(
         styles.last['systemNavigationBarIconBrightness'],
         'Brightness.light',
@@ -108,8 +110,10 @@ void main() {
       await tester.pump();
       expect(
         styles.last['systemNavigationBarColor'],
-        Colors.transparent.toARGB32(),
+        isNull,
       );
+      expect(styles.last['statusBarColor'], isNull);
+      expect(styles.last['statusBarIconBrightness'], 'Brightness.dark');
       expect(
         styles.last['systemNavigationBarIconBrightness'],
         'Brightness.dark',

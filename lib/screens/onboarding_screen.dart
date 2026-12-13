@@ -127,9 +127,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       backgroundColor: _bgDark,
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: const SystemUiOverlayStyle(
-          statusBarColor: Colors.transparent,
           statusBarIconBrightness: Brightness.light,
-          systemNavigationBarColor: _bgDark,
           systemNavigationBarIconBrightness: Brightness.light,
         ),
         child: SafeArea(

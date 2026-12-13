@@ -70,11 +70,16 @@ shared app key prevents reverse engineering, and application rate limiting is
 not DDoS protection; use edge-level protection and monitoring as well.
 
 R8 uses Flutter's and the Android dependencies' consumer rules; avoid broad
-package-wide keep rules unless a dependency requires them. Archive
+package-wide keep rules unless a dependency requires them. Notification models
+have an explicit keep rule, and dynamically referenced notification icons are
+retained in `android/app/src/main/res/raw/keep.xml`. Archive
 `build/app/outputs/mapping/release/mapping.txt` for each published bundle and
 upload it to Play Console if it is not included automatically. Check the
 optimization result in Play Console for the uploaded bundle; its percentage
 cannot be inferred from the presence of a mapping file.
+
+The Android UI uses edge-to-edge layout and sets system-bar icon brightness
+instead of bar colors. Android may apply a contrast scrim to navigation bars.
 
 ### AdMob
 

@@ -1,3 +1,5 @@
-# Flutter and Android libraries provide their own R8 consumer rules.
-# flutter_local_notifications models are retained by their @Keep annotations;
-# FFmpeg Kit and in-app WebView provide their own JNI and WebView rules.
+# Notification models are serialized by Gson, including for scheduled alarms.
+-keep class com.dexterous.flutterlocalnotifications.models.** { *; }
+
+# Flutter, Gson, FFmpeg Kit and the other Android dependencies supply their own
+# consumer rules. Dynamically named notification resources are kept in res/raw/keep.xml.

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vid_downloader_app/auth_gate.dart';
@@ -44,6 +45,14 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+
+        final overlay = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+          find.byType(AnnotatedRegion<SystemUiOverlayStyle>).first,
+        );
+        expect(overlay.value.statusBarColor, isNull);
+        expect(overlay.value.systemNavigationBarColor, isNull);
+        expect(overlay.value.statusBarIconBrightness, Brightness.light);
+        expect(overlay.value.systemNavigationBarIconBrightness, Brightness.light);
 
         // 1. Adım kontrolü
         expect(find.text('ADIM 1'), findsOneWidget);
