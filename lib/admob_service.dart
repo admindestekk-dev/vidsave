@@ -23,6 +23,7 @@ class AdmobService {
       'ca-app-pub-1211474549569251/9158742971';
   static const String androidAppOpenAdUnitId =
       'ca-app-pub-1211474549569251/1051528957';
+  static const Duration _appOpenAdCooldown = Duration(minutes: 2);
 
   static const String umpTestDeviceId = String.fromEnvironment(
     'VIDSAVE_UMP_TEST_DEVICE_ID',
@@ -48,7 +49,9 @@ class AdmobService {
   InterstitialAd? _interstitialAd;
   AppOpenAd? _appOpenAd;
   DateTime? _appOpenLoadTime;
+  DateTime? _lastShownTime;
   bool _appOpenRequested = false;
+  bool _isShowingAd = false;
 
   bool _isLoading = false;
   bool _isLoadingInterstitial = false;
@@ -303,7 +306,15 @@ class AdmobService {
 
   /// Uygulama arka plandan ön plana geldiğinde App Open reklamını gösterir.
   Future<bool> showAppOpenAdIfAvailable() async {
-    if (_fullScreenRequestInProgress || _isShowingFullScreenAd) return false;
+    if (_isShowingAd ||
+        _fullScreenRequestInProgress ||
+        _isShowingFullScreenAd) {
+      return false;
+    }
+    if (_isInAppOpenAdCooldown) {
+      _appOpenRequested = false;
+      return false;
+    }
     _appOpenRequested = true;
     _fullScreenRequestInProgress = true;
     try {
@@ -314,6 +325,10 @@ class AdmobService {
     }
   }
 
+  bool get _isInAppOpenAdCooldown =>
+      _lastShownTime != null &&
+      DateTime.now().difference(_lastShownTime!) < _appOpenAdCooldown;
+
   Future<bool> _showAppOpenAdIfAvailable() async {
     if (!enableAds ||
         isRunningInTest ||
@@ -321,6 +336,10 @@ class AdmobService {
         !_isForeground ||
         _permissionRequests > 0 ||
         _consentUpdate != null) {
+      return false;
+    }
+    if (_isShowingAd || _isInAppOpenAdCooldown) {
+      _appOpenRequested = false;
       return false;
     }
     // Tıklama kalkanı / sahtekarlık engeli kontrolü
@@ -352,35 +371,44 @@ class AdmobService {
     }
 
     _appOpenAd = null;
+    _appOpenLoadTime = null;
     _appOpenRequested = false;
+    _isShowingAd = true;
     _setFullScreenAdShowing(true);
-    unawaited(loadAppOpenAd());
+    var didFinishShowing = false;
+    void finishShowing({required bool dismissed}) {
+      if (didFinishShowing) return;
+      didFinishShowing = true;
+      if (dismissed) _lastShownTime = DateTime.now();
+      _isShowingAd = false;
+      _appOpenAd = null;
+      _appOpenLoadTime = null;
+      _setFullScreenAdShowing(false);
+      ad.dispose();
+      unawaited(loadAppOpenAd());
+    }
 
     ad.fullScreenContentCallback = FullScreenContentCallback<AppOpenAd>(
       onAdClicked: (ad) {
-        debugPrint('AdmobService: App Open tıklandı, AdShieldService kaydı alınıyor.');
+        debugPrint(
+          'AdmobService: App Open tıklandı, AdShieldService kaydı alınıyor.',
+        );
         unawaited(AdShieldService.instance.registerAdClick());
       },
       onAdDismissedFullScreenContent: (ad) {
-        _setFullScreenAdShowing(false);
-        ad.dispose();
-        unawaited(loadAppOpenAd());
+        finishShowing(dismissed: true);
       },
       onAdFailedToShowFullScreenContent: (ad, error) {
-        _setFullScreenAdShowing(false);
         debugPrint('AdmobService: App Open gösterilemedi: $error');
-        ad.dispose();
-        unawaited(loadAppOpenAd());
+        finishShowing(dismissed: false);
       },
     );
     try {
       await ad.show();
       return true;
     } catch (error, stackTrace) {
-      _setFullScreenAdShowing(false);
       debugPrint('App Open gösterilemedi: $error\n$stackTrace');
-      ad.dispose();
-      unawaited(loadAppOpenAd());
+      finishShowing(dismissed: false);
       return false;
     }
   }
