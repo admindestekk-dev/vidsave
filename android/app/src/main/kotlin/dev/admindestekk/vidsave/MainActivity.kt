@@ -2,27 +2,19 @@ package dev.admindestekk.vidsave
 
 import android.Manifest
 import android.app.NotificationManager
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.os.PowerManager
-import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.view.WindowCompat
 import androidx.core.app.NotificationManagerCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.util.Locale
 
 class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,7 +76,7 @@ class MainActivity : FlutterActivity() {
                 return@setMethodCallHandler
             }
 
-            exportFile(sourcePath, fileName, result)
+            PublicMediaExporter.export(applicationContext, sourcePath, fileName, result)
         }
 
         MethodChannel(
@@ -395,177 +387,6 @@ class MainActivity : FlutterActivity() {
             result.error("invalid_request", "Kayıt isteği bulunamadı.", null)
             return
         }
-        exportFile(request.first, request.second, result)
-    }
-
-    private fun exportFile(
-        sourcePath: String,
-        requestedName: String,
-        result: MethodChannel.Result,
-    ) {
-        try {
-            val source = File(sourcePath)
-            if (!source.isFile) {
-                throw IllegalArgumentException("Kaynak medya dosyası bulunamadı.")
-            }
-            val fileName = requestedName
-                .substringAfterLast('/')
-                .substringAfterLast('\\')
-                .ifBlank { source.name }
-            val mimeType = mimeTypeFor(fileName)
-            val savedLocation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                exportWithMediaStore(source, fileName, mimeType)
-            } else {
-                exportToLegacyDownloads(source, fileName, mimeType)
-            }
-            result.success(savedLocation)
-        } catch (error: Exception) {
-            result.error("export_failed", error.message ?: "Dosya kaydedilemedi.", null)
-        }
-    }
-
-    private fun isAudioFile(fileName: String): Boolean {
-        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        return ext in setOf("mp3", "m4a", "wav", "aac", "ogg", "flac", "opus")
-    }
-
-    private fun isImageFile(fileName: String): Boolean {
-        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        return ext in setOf("jpg", "jpeg", "png", "webp", "gif")
-    }
-
-    private fun relativePathFor(fileName: String): String {
-        val subDir = if (isAudioFile(fileName)) "Mp3" else if (isImageFile(fileName)) "Photo" else "Video"
-        return "${Environment.DIRECTORY_DOWNLOADS}/VidSave/$subDir"
-    }
-
-    private fun exportWithMediaStore(source: File, fileName: String, mimeType: String): String {
-        val resolver = applicationContext.contentResolver
-        val relativePath = relativePathFor(fileName)
-        val uniqueName = uniqueMediaStoreName(fileName, relativePath)
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, uniqueName)
-            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: throw IllegalStateException("Android medya deposu dosya kaydı oluşturamadı.")
-
-        try {
-            val output = resolver.openOutputStream(uri)
-                ?: throw IllegalStateException("Android medya deposu dosyası açılamadı.")
-            output.use { stream ->
-                FileInputStream(source).use { input -> input.copyTo(stream) }
-            }
-            val publishedValues = ContentValues().apply {
-                put(MediaStore.MediaColumns.IS_PENDING, 0)
-            }
-            resolver.update(uri, publishedValues, null, null)
-
-            // Cihaz genelinde medya tarayıcısını tetikle (cihazın Müzik/Dosyalar listesinde anında görünsün)
-            try {
-                val subDir = if (isAudioFile(fileName)) "Mp3" else if (isImageFile(fileName)) "Photo" else "Video"
-                val physicalFile = File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    "VidSave/$subDir/$uniqueName",
-                )
-                if (physicalFile.exists()) {
-                    MediaScannerConnection.scanFile(
-                        this,
-                        arrayOf(physicalFile.absolutePath),
-                        arrayOf(mimeType),
-                        null,
-                    )
-                }
-            } catch (_: Exception) {}
-
-            return uri.toString()
-        } catch (error: Exception) {
-            resolver.delete(uri, null, null)
-            throw error
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun exportToLegacyDownloads(
-        source: File,
-        fileName: String,
-        mimeType: String,
-    ): String {
-        val subDir = if (isAudioFile(fileName)) "Mp3" else if (isImageFile(fileName)) "Photo" else "Video"
-        val directory = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "VidSave/$subDir",
-        )
-        if (!directory.exists() && !directory.mkdirs()) {
-            throw IllegalStateException("Telefonun İndirilenler klasörü oluşturulamadı.")
-        }
-        val destination = uniqueFile(directory, fileName)
-        FileInputStream(source).use { input ->
-            FileOutputStream(destination).use { output -> input.copyTo(output) }
-        }
-        MediaScannerConnection.scanFile(
-            this,
-            arrayOf(destination.absolutePath),
-            arrayOf(mimeType),
-            null,
-        )
-        return destination.absolutePath
-    }
-
-    private fun uniqueMediaStoreName(fileName: String, relativePath: String): String {
-        var candidate = fileName
-        var index = 1
-        while (contentResolver.query(
-                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                arrayOf(MediaStore.MediaColumns._ID),
-                "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?",
-                arrayOf(candidate, relativePath),
-                null,
-            )?.use { it.moveToFirst() } == true
-        ) {
-            candidate = numberedName(fileName, index++)
-        }
-        return candidate
-    }
-
-    private fun uniqueFile(directory: File, fileName: String): File {
-        var candidate = File(directory, fileName)
-        var index = 1
-        while (candidate.exists()) {
-            candidate = File(directory, numberedName(fileName, index++))
-        }
-        return candidate
-    }
-
-    private fun numberedName(fileName: String, index: Int): String {
-        val dot = fileName.lastIndexOf('.')
-        return if (dot > 0) {
-            "${fileName.substring(0, dot)}_$index${fileName.substring(dot)}"
-        } else {
-            "${fileName}_$index"
-        }
-    }
-
-    private fun mimeTypeFor(fileName: String): String {
-        return when (fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
-            "mp3" -> "audio/mpeg"
-            "m4a" -> "audio/mp4"
-            "wav" -> "audio/wav"
-            "aac" -> "audio/aac"
-            "ogg" -> "audio/ogg"
-            "flac" -> "audio/flac"
-            "opus" -> "audio/opus"
-            "mp4" -> "video/mp4"
-            "mkv" -> "video/x-matroska"
-            "mov" -> "video/quicktime"
-            "webm" -> "video/webm"
-            "jpg", "jpeg" -> "image/jpeg"
-            "png" -> "image/png"
-            "webp" -> "image/webp"
-            "gif" -> "image/gif"
-            else -> "application/octet-stream"
-        }
+        PublicMediaExporter.export(applicationContext, request.first, request.second, result)
     }
 }

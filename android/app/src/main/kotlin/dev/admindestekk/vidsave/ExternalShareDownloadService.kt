@@ -5,25 +5,18 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.media.MediaScannerConnection
-import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.os.IBinder
 import android.os.VibrationEffect
 import android.os.Vibrator
-import android.provider.MediaStore
 import android.util.Log
 import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugins.GeneratedPluginRegistrant
-import java.io.File
-import java.io.FileInputStream
 import java.util.ArrayDeque
 import java.util.Locale
 
@@ -184,7 +177,8 @@ class ExternalShareDownloadService : Service() {
             if (call.method != "saveToDownloads") {
                 result.notImplemented()
             } else {
-                exportToDownloads(
+                PublicMediaExporter.export(
+                    applicationContext,
                     call.argument<String>("sourcePath"),
                     call.argument<String>("fileName"),
                     result,
@@ -365,136 +359,6 @@ class ExternalShareDownloadService : Service() {
             DownloadRequestRegistry.releaseQueued(queued.key, queued.token)
         }
     }
-
-    private fun exportToDownloads(
-        sourcePath: String?,
-        requestedName: String?,
-        result: MethodChannel.Result,
-    ) {
-        try {
-            require(!sourcePath.isNullOrBlank()) { "Dosya yolu eksik." }
-            val source = File(sourcePath)
-            require(source.isFile) { "İndirilen medya dosyası bulunamadı." }
-            val name = requestedName
-                ?.substringAfterLast('/')
-                ?.substringAfterLast('\\')
-                ?.takeIf { it.isNotBlank() }
-                ?: source.name
-
-            val subDir = if (isAudioFile(name)) "Mp3" else if (isImageFile(name)) "Photo" else "Video"
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/VidSave/$subDir"
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, uniqueName(name, relativePath))
-                    put(MediaStore.MediaColumns.MIME_TYPE, mimeTypeFor(name))
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-                    put(MediaStore.MediaColumns.IS_PENDING, 1)
-                }
-                val uri = contentResolver.insert(
-                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                    values,
-                ) ?: error("İndirilenler klasöründe kayıt oluşturulamadı.")
-                try {
-                    contentResolver.openOutputStream(uri)?.use { output ->
-                        FileInputStream(source).use { input -> input.copyTo(output) }
-                    } ?: error("İndirilenler dosyası açılamadı.")
-                    contentResolver.update(
-                        uri,
-                        ContentValues().apply {
-                            put(MediaStore.MediaColumns.IS_PENDING, 0)
-                        },
-                        null,
-                        null,
-                    )
-
-                    // Cihaz genelinde medya tarayıcısını tetikle (cihazın Müzik/Dosyalar listesinde anında görünsün)
-                    try {
-                        val physicalFile = File(
-                            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                            "VidSave/$subDir/${uniqueName(name, relativePath)}",
-                        )
-                        if (physicalFile.exists()) {
-                            MediaScannerConnection.scanFile(
-                                this,
-                                arrayOf(physicalFile.absolutePath),
-                                arrayOf(mimeTypeFor(name)),
-                                null,
-                            )
-                        }
-                    } catch (_: Exception) {}
-
-                    result.success(uri.toString())
-                } catch (error: Exception) {
-                    contentResolver.delete(uri, null, null)
-                    throw error
-                }
-            } else {
-                val baseDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                    ?: getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                    ?: error("Uygulama indirme klasörü kullanılamıyor.")
-                val downloadsDir = File(baseDir, "VidSave/$subDir")
-                if (!downloadsDir.exists()) downloadsDir.mkdirs()
-                val destination = File(downloadsDir, name)
-                FileInputStream(source).use { input ->
-                    destination.outputStream().use { output -> input.copyTo(output) }
-                }
-                result.success(Uri.fromFile(destination).toString())
-            }
-        } catch (error: Exception) {
-            result.error("export_failed", error.localizedMessage, null)
-        }
-    }
-
-    private fun isAudioFile(fileName: String): Boolean {
-        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        return ext in setOf("mp3", "m4a", "wav", "aac", "ogg", "flac", "opus")
-    }
-
-    private fun isImageFile(fileName: String): Boolean {
-        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        return ext in setOf("jpg", "jpeg", "png", "webp", "gif")
-    }
-
-    private fun uniqueName(fileName: String, relativePath: String): String {
-        var candidate = fileName
-        var index = 1
-        while (contentResolver.query(
-                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                arrayOf(MediaStore.MediaColumns._ID),
-                "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?",
-                arrayOf(candidate, relativePath),
-                null,
-            )?.use { it.moveToFirst() } == true
-        ) {
-            val dot = fileName.lastIndexOf('.')
-            candidate = if (dot > 0) {
-                "${fileName.substring(0, dot)}_${index++}${fileName.substring(dot)}"
-            } else {
-                "${fileName}_${index++}"
-            }
-        }
-        return candidate
-    }
-
-    private fun mimeTypeFor(fileName: String): String =
-        when (fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
-            "mp4" -> "video/mp4"
-            "mov" -> "video/quicktime"
-            "webm" -> "video/webm"
-            "mkv" -> "video/x-matroska"
-            "mp3" -> "audio/mpeg"
-            "m4a" -> "audio/mp4"
-            "wav" -> "audio/wav"
-            "aac" -> "audio/aac"
-            "ogg" -> "audio/ogg"
-            "flac" -> "audio/flac"
-            "opus" -> "audio/opus"
-            "jpg", "jpeg" -> "image/jpeg"
-            "png" -> "image/png"
-            "webp" -> "image/webp"
-            "gif" -> "image/gif"
-            else -> "application/octet-stream"
-        }
 
     override fun onDestroy() {
         releaseQueueReservations()

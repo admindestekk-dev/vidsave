@@ -24,6 +24,8 @@ class PhotoManagerMediaLibrary implements MediaLibrary {
 
   @override
   Future<PermissionState> requestPermission() {
+    // On Android 13+ these request READ_MEDIA_VIDEO and READ_MEDIA_AUDIO;
+    // Android 14 also supports the user's limited visual-media selection.
     return PhotoManager.requestPermissionExtend(
       requestOption: PermissionRequestOption(
         androidPermission: AndroidPermission(

@@ -13,6 +13,14 @@ To download from an external browser, copy the media page link and open or
 return to VidSave. The app presents video and audio download options for the
 copied link.
 
+On Android, completed videos are also published to `Movies/VidSave` and audio
+to `Music/VidSave`, while the app retains its own download history and file.
+Android 10+ uses MediaStore without requiring storage write permission. On
+Android 9 and earlier, public export requires storage permission; a background
+share cannot prompt for it, so grant it in the foreground first. If export
+fails, the app's original download remains available and the failure is logged.
+Gallery access to other apps' videos and audio is requested separately.
+
 ## Backend and app setup
 
 1. Install and start the Flask backend from the repository root:

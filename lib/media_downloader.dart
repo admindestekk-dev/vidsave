@@ -1453,8 +1453,7 @@ class MediaDownloader {
     return file;
   }
 
-  /// Copies a finished download to the shared Downloads folder on Android and
-  /// registers supported media in the device gallery.
+  /// Publishes a copy of the finished download to shared media storage.
   ///
   /// Publishing is best-effort: the original downloaded file remains available
   /// in the app even if the device does not allow exporting it.
@@ -1463,7 +1462,7 @@ class MediaDownloader {
       final exported = await exportToPublicDownloads(file);
       if (!exported) {
         debugPrint(
-          'MediaDownloader: Dosya telefonun İndirilenler klasörüne aktarılamadı: ${file.path}',
+          'MediaDownloader: Dosya telefonun ortak depolamasına aktarılamadı: ${file.path}',
         );
       }
       return;
@@ -1491,8 +1490,7 @@ class MediaDownloader {
     }
   }
 
-  /// Writes the file into Android's shared `Download/VidSave` directory using
-  /// MediaStore, which works with scoped storage on modern Android versions.
+  /// Writes videos to Movies/VidSave and audio to Music/VidSave on Android.
   static Future<bool> exportToPublicDownloads(File file) async {
     if (!Platform.isAndroid) return false;
     try {
@@ -1511,7 +1509,7 @@ class MediaDownloader {
       return true;
     } on PlatformException catch (error) {
       debugPrint(
-        'MediaDownloader: Ortak İndirilenler klasörüne kaydetme başarısız: '
+        'MediaDownloader: Ortak depolamaya kaydetme başarısız: '
         '${error.message ?? error.code}',
       );
       return false;

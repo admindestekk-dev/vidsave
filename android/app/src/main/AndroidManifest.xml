@@ -12,10 +12,12 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+    <!-- Reading other apps' media; publishing our own MediaStore entries on
+         Android 10+ does not require these permissions. -->
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
-    <!-- Needed to save finished downloads into the public Download folder on
+    <!-- Needed to save finished downloads into public media folders on
          Android 9 (API 28) and older; ignored on newer versions. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
