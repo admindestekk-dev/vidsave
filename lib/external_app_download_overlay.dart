@@ -69,6 +69,23 @@ class ExternalAppDownloadOverlay {
     await _channel.invokeMethod<void>('openNotificationSettings');
   }
 
+  static Future<bool> isIgnoringBatteryOptimizations() async {
+    final result = await _channel.invokeMethod<bool>(
+      'isIgnoringBatteryOptimizations',
+    );
+    if (result == null) {
+      throw PlatformException(
+        code: 'missing_battery_status',
+        message: 'Pil optimizasyonu durumu alınamadı.',
+      );
+    }
+    return result;
+  }
+
+  static Future<void> openBatteryOptimizationSettings() async {
+    await _channel.invokeMethod<void>('openBatteryOptimizationSettings');
+  }
+
   static Future<void> start() async {
     await _channel.invokeMethod<void>('start');
   }

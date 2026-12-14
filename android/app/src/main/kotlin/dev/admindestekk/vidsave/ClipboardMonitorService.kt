@@ -1,6 +1,7 @@
 package dev.admindestekk.vidsave
 
 import android.app.AppOpsManager
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -20,6 +21,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -68,6 +70,7 @@ class ClipboardMonitorService : Service() {
         private const val NOTIFICATION_ID = 101
         private const val LINK_NOTIFICATION_ID = 102
         private const val POLL_INTERVAL_MS = 900L
+        private const val RESTART_REQUEST_CODE = 103
 
         private val NON_CONTENT_PACKAGES = setOf(
             "android",
@@ -271,6 +274,27 @@ class ClipboardMonitorService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (!isOverlayEnabled()) return
+
+        val restartIntent = Intent(this, ExternalAppOverlayRestartReceiver::class.java).apply {
+            action = ExternalAppOverlayRestartReceiver.ACTION_RESTART
+        }
+        val restartPendingIntent = PendingIntent.getBroadcast(
+            this,
+            RESTART_REQUEST_CODE,
+            restartIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val alarmManager = getSystemService(AlarmManager::class.java) ?: return
+        alarmManager.setAndAllowWhileIdle(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP,
+            SystemClock.elapsedRealtime() + 1_000L,
+            restartPendingIntent,
+        )
+    }
+
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         try {
@@ -281,6 +305,10 @@ class ClipboardMonitorService : Service() {
         NotificationManagerCompat.from(this).cancel(LINK_NOTIFICATION_ID)
         super.onDestroy()
     }
+
+    private fun isOverlayEnabled(): Boolean =
+        getSharedPreferences(PREFERENCES, MODE_PRIVATE)
+            .getBoolean(ENABLED_KEY, false)
 
     private fun updateForegroundPackage() {
         val usageStats = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
@@ -933,7 +961,9 @@ class ClipboardMonitorService : Service() {
                 NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE,
             )
         }
-        return builder.build()
+        return builder.build().apply {
+            flags = flags or Notification.FLAG_NO_CLEAR
+        }
     }
 
     private fun createDownloadPendingIntent(url: String?): PendingIntent {

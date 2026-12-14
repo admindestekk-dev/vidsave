@@ -2,31 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:vid_downloader_app/auth_gate.dart';
-import 'package:vid_downloader_app/auth_service.dart';
-import 'package:vid_downloader_app/backend_settings.dart';
 import 'package:vid_downloader_app/screens/onboarding_screen.dart';
-
-class _MockTokenStore implements AuthTokenStore {
-  @override
-  Future<void> clearToken() async {}
-  @override
-  Future<String?> readToken() async => null;
-  @override
-  Future<String?> readUserId() async => null;
-  @override
-  Future<void> saveToken(String value) async {}
-  @override
-  Future<void> saveUserId(String value) async {}
-}
-
-class _MockSettingsStore implements BackendSettingsStore {
-  @override
-  Future<BackendSettings> load() async =>
-      const BackendSettings(baseUrl: 'https://api.example.test');
-  @override
-  Future<void> save(BackendSettings settings) async {}
-}
 
 void main() {
   setUp(() {
@@ -133,29 +109,5 @@ void main() {
       expect(isFirstTime, isFalse);
     });
 
-    testWidgets('AuthGate displays OnboardingScreen when isFirstTime is true', (
-      WidgetTester tester,
-    ) async {
-      final auth = AuthService(
-        settingsStore: _MockSettingsStore(),
-        tokenStore: _MockTokenStore(),
-      );
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: AuthGate(
-            authService: auth,
-            isFirstTime: true,
-            authenticatedBuilder: (_) =>
-                const Scaffold(body: Text('Authenticated Home')),
-            guestBuilder: (_) => const Scaffold(body: Text('Welcome Guest')),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.byType(OnboardingScreen), findsOneWidget);
-      expect(find.text('Linki Kopyala'), findsOneWidget);
-    });
   });
 }

@@ -164,7 +164,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byType(TextField),
-        'https://instagram.com/reel/1\nhttps://tiktok.com/2',
+        'https://instagram.com/reel/3\nhttps://tiktok.com/4',
       );
       await tester.pump();
       await tester.tap(find.text('Toplu İndirmeyi Başlat (2 Link)'));

@@ -129,7 +129,7 @@ void main() {
       await _confirmDeletion(tester);
 
       expect(sentUserId, existingUserId);
-      expect(find.byType(WelcomeScreen), findsOneWidget);
+      expect(find.byType(MoreScreen), findsOneWidget);
       expect(await StorageService.getItems(), isEmpty);
 
       final prefs = await SharedPreferences.getInstance();
@@ -174,5 +174,20 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool(WelcomeScreen.prefKeyHasSeenWelcome), isTrue);
     expect(await UserIdentityService.getOrCreateUserId(), existingUserId);
+  });
+
+  testWidgets('settings hides the signed-in account card', (tester) async {
+    final tokenStore = _MemoryTokenStore()
+      ..token = 'existing-session-token'
+      ..userId = 'existing-user-id';
+    final authService = AuthService(
+      settingsStore: _FakeSettingsStore(),
+      tokenStore: tokenStore,
+    );
+
+    await tester.pumpWidget(_buildApp(authService: authService));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Profilim ve Hesap'), findsNothing);
   });
 }

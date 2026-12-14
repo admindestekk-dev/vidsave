@@ -3,6 +3,7 @@ package dev.admindestekk.vidsave
 import android.Manifest
 import android.app.NotificationManager
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
@@ -10,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.view.WindowCompat
@@ -43,6 +45,12 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         AdOperationCounter.register(applicationContext, flutterEngine)
         ReviewDownloadCounter.register(applicationContext, flutterEngine, foreground = true)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            DownloadRequestRegistry.CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            DownloadRequestRegistry.handle(applicationContext, call, result)
+        }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             DOWNLOADS_CHANNEL,
@@ -107,6 +115,14 @@ class MainActivity : FlutterActivity() {
                             ),
                         )
                     }
+                    result.success(null)
+                }
+                "isIgnoringBatteryOptimizations" -> {
+                    val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    result.success(powerManager.isIgnoringBatteryOptimizations(packageName))
+                }
+                "openBatteryOptimizationSettings" -> {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                     result.success(null)
                 }
                 "openNotificationSettings" -> {

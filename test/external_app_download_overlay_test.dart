@@ -32,20 +32,33 @@ void main() {
     expect(status.hasRequiredPermissions, isTrue);
   });
 
-  test('calls native permission, notification settings, start, and stop methods', () async {
+  test('calls native overlay and battery settings methods', () async {
     final methods = <String>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           methods.add(call.method);
+          if (call.method == 'isIgnoringBatteryOptimizations') return true;
           return null;
         });
 
     await ExternalAppDownloadOverlay.requestNextPermission();
+    expect(
+      await ExternalAppDownloadOverlay.isIgnoringBatteryOptimizations(),
+      isTrue,
+    );
+    await ExternalAppDownloadOverlay.openBatteryOptimizationSettings();
     await ExternalAppDownloadOverlay.openNotificationSettings();
     await ExternalAppDownloadOverlay.start();
     await ExternalAppDownloadOverlay.stop();
 
-    expect(methods, ['requestNextPermission', 'openNotificationSettings', 'start', 'stop']);
+    expect(methods, [
+      'requestNextPermission',
+      'isIgnoringBatteryOptimizations',
+      'openBatteryOptimizationSettings',
+      'openNotificationSettings',
+      'start',
+      'stop',
+    ]);
   });
 
   test('sends background download progress to the native overlay', () async {

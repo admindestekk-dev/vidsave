@@ -9,7 +9,6 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_localizations.dart';
-import 'auth_service.dart';
 import 'backend_media_resolver.dart';
 import 'backend_settings.dart';
 import 'batch_download_screen.dart';
@@ -30,11 +29,9 @@ import 'storage_service.dart';
 import 'theme_service.dart';
 import 'locale_service.dart';
 import 'video_player_screen.dart';
-import 'auth_gate.dart';
-import 'screens/onboarding_screen.dart';
 import 'screens/private_vault_screen.dart';
+import 'screens/onboarding_screen.dart';
 import 'remote_config_service.dart';
-import 'welcome_screen.dart';
 import 'home_screen.dart';
 import 'admob_banner_widget.dart';
 import 'admob_service.dart';
@@ -70,10 +67,14 @@ Future<void> _runExternalShareDownloads() async {
         'takeNextUrl',
       );
       String? url;
+      String? deduplicationKey;
+      String? deduplicationToken;
       String downloadType = 'video';
       if (item is Map) {
         url = item['url']?.toString();
         downloadType = item['type']?.toString() ?? 'video';
+        deduplicationKey = item['deduplicationKey']?.toString();
+        deduplicationToken = item['deduplicationToken']?.toString();
       } else if (item is String) {
         url = item;
       }
@@ -85,6 +86,8 @@ Future<void> _runExternalShareDownloads() async {
         if (item is Map) {
           url = item['url']?.toString();
           downloadType = item['type']?.toString() ?? 'video';
+          deduplicationKey = item['deduplicationKey']?.toString();
+          deduplicationToken = item['deduplicationToken']?.toString();
         } else if (item is String) {
           url = item;
         }
@@ -111,6 +114,8 @@ Future<void> _runExternalShareDownloads() async {
         final file = await UnifiedDownloadEngine.instance.download(
           rawUrl: url,
           type: downloadType,
+          deduplicationKey: deduplicationKey,
+          deduplicationToken: deduplicationToken,
           showSystemNotifications: false,
           showDownloadInterstitial: false,
           onProgress: (_, _, progress, speed, _) {
@@ -145,6 +150,10 @@ Future<void> _runExternalShareDownloads() async {
         failed++;
         lastError = DownloadExceptionHandler.getFriendlyMessage(error, null);
         debugPrint('Paylaşılan bağlantı indirilemedi: $error\n$stackTrace');
+      } finally {
+        await _externalShareDownloadChannel.invokeMethod<void>(
+          'completeCurrentUrl',
+        );
       }
     }
   } catch (error, stackTrace) {
@@ -172,16 +181,7 @@ void main() async {
     debugPrint('VidSave FlutterError: ${details.exceptionAsString()}');
   };
 
-  bool isFirstTime = false;
-
   try {
-    try {
-      isFirstTime = await OnboardingScreen.checkIsFirstTime()
-          .timeout(const Duration(milliseconds: 1500), onTimeout: () => false);
-    } catch (e) {
-      debugPrint('OnboardingScreen.checkIsFirstTime hatası: $e');
-    }
-
     try {
       await SharedPreferences.getInstance();
     } catch (e) {
@@ -213,15 +213,12 @@ void main() async {
   } catch (e, stackTrace) {
     debugPrint('main başlatma sırasında yakalanan genel hata: $e\n$stackTrace');
   } finally {
-    runApp(MyApp(isFirstTime: isFirstTime));
+    runApp(const MyApp());
   }
 }
 
 class MyApp extends StatefulWidget {
-  const MyApp({super.key, this.authService, this.isFirstTime});
-
-  final AuthService? authService;
-  final bool? isFirstTime;
+  const MyApp({super.key});
 
   @override
   State<MyApp> createState() => _MyAppState();
@@ -312,13 +309,8 @@ class _MyAppState extends State<MyApp> {
                   // Fallback olarak İngilizce ('en')
                   return const Locale('en');
                 },
-                home: AuthGate(
-                  authService: widget.authService,
-                  isFirstTime: widget.isFirstTime,
-                  authenticatedBuilder: (_) => const VidSaveHomePage(
-                    promptExternalOverlayOnStartup: true,
-                  ),
-                  guestBuilder: (_) => const WelcomeScreen(),
+                home: const VidSaveHomePage(
+                  promptExternalOverlayOnStartup: true,
                 ),
               );
             },

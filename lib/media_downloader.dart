@@ -739,6 +739,7 @@ class MediaDownloader {
     ResolvedMedia media, {
     DownloadProgressCallback? onProgress,
     Duration timeout = const Duration(minutes: 30),
+    bool publishToMediaStore = true,
   }) async {
     final cleanUrl =
         Uri.tryParse(evrenselTemizUrl(media.url.toString())) ?? media.url;
@@ -771,6 +772,7 @@ class MediaDownloader {
         directory,
         onProgress: onProgress,
         timeout: timeout,
+        publishToMediaStore: publishToMediaStore,
       );
     }
 
@@ -797,10 +799,15 @@ class MediaDownloader {
     // Case 2: Post-processing needed for MP3 conversion, trimming or audio effects
     if (safeMedia.fileName.toLowerCase().endsWith('.mp3') ||
         safeMedia.requiresAudioProcessing) {
-      return _processAudioFile(downloadedFile, safeMedia, directory);
+      return _processAudioFile(
+        downloadedFile,
+        safeMedia,
+        directory,
+        publishToMediaStore: publishToMediaStore,
+      );
     }
 
-    await _publishToMediaStore(downloadedFile);
+    if (publishToMediaStore) await _publishToMediaStore(downloadedFile);
     return downloadedFile;
   }
 
@@ -810,6 +817,7 @@ class MediaDownloader {
     Directory directory, {
     DownloadProgressCallback? onProgress,
     Duration timeout = const Duration(minutes: 30),
+    bool publishToMediaStore = true,
   }) async {
     final tempVideoName =
         'temp_video_${DateTime.now().millisecondsSinceEpoch}.mp4';
@@ -907,7 +915,7 @@ class MediaDownloader {
         audioFile: audioFile,
         outputFile: finalFile,
       );
-      await _publishToMediaStore(merged);
+      if (publishToMediaStore) await _publishToMediaStore(merged);
       return merged;
     } finally {
       // Clean up temporary partial files
@@ -949,8 +957,9 @@ class MediaDownloader {
   Future<File> _processAudioFile(
     File inputFile,
     ResolvedMedia media,
-    Directory directory,
-  ) async {
+    Directory directory, {
+    bool publishToMediaStore = true,
+  }) async {
     final rawBase = media.fileName.replaceAll(RegExp(r'\.[^.]+$'), '').trim();
     final safeBase = rawBase.isNotEmpty ? rawBase : 'vidsave_audio';
     final targetName = '$safeBase.mp3';
@@ -960,7 +969,7 @@ class MediaDownloader {
     if (isRealMp3 &&
         inputFile.path.toLowerCase().endsWith('.mp3') &&
         !media.requiresAudioProcessing) {
-      await _publishToMediaStore(inputFile);
+      if (publishToMediaStore) await _publishToMediaStore(inputFile);
       return inputFile;
     }
 
@@ -985,7 +994,7 @@ class MediaDownloader {
         } catch (_) {}
       }
 
-      await _publishToMediaStore(converted);
+      if (publishToMediaStore) await _publishToMediaStore(converted);
       return converted;
     } catch (ffmpegErr) {
       debugPrint('MediaDownloader MP3 conversion fallback: $ffmpegErr');
@@ -998,7 +1007,7 @@ class MediaDownloader {
       // extension (m4a/aac/opus). Renaming those bytes to .mp3 is what makes
       // the saved track unplayable, so never do it.
       if (await inputFile.exists()) {
-        await _publishToMediaStore(inputFile);
+        if (publishToMediaStore) await _publishToMediaStore(inputFile);
         return inputFile;
       }
       rethrow;
@@ -1457,9 +1466,10 @@ class MediaDownloader {
           'MediaDownloader: Dosya telefonun İndirilenler klasörüne aktarılamadı: ${file.path}',
         );
       }
+      return;
     }
 
-    if (!Platform.isAndroid && !Platform.isIOS) return;
+    if (!Platform.isIOS) return;
     try {
       final name = file.uri.pathSegments.last;
       final extension = name.contains('.')
@@ -1497,42 +1507,6 @@ class MediaDownloader {
         throw StateError('Android medya deposu kayıt konumu döndürmedi.');
       }
       debugPrint('MediaDownloader: Dosya telefona kaydedildi: $savedUri');
-
-      // Cihaz dosya yöneticisinde doğrudan VidSave/Video ve VidSave/Mp3 klasörlerine erişim
-      try {
-        final name = file.uri.pathSegments.last;
-        final ext = name.contains('.')
-            ? name.split('.').last.toLowerCase()
-            : '';
-        final isAudio = {
-          'mp3',
-          'm4a',
-          'wav',
-          'aac',
-          'ogg',
-          'flac',
-          'opus',
-        }.contains(ext);
-        final isImage = {'jpg', 'jpeg', 'png', 'webp', 'gif'}.contains(ext);
-        final subFolder = isAudio ? 'Mp3' : (isImage ? 'Photo' : 'Video');
-
-        for (final basePath in [
-          '/storage/emulated/0/Download/VidSave/$subFolder',
-          '/storage/emulated/0/VidSave/$subFolder',
-          if (isAudio) '/storage/emulated/0/Music/VidSave',
-        ]) {
-          try {
-            final targetDir = Directory(basePath);
-            if (!targetDir.existsSync()) {
-              targetDir.createSync(recursive: true);
-            }
-            final targetFile = File('${targetDir.path}/$name');
-            if (!targetFile.existsSync()) {
-              file.copySync(targetFile.path);
-            }
-          } catch (_) {}
-        }
-      } catch (_) {}
 
       return true;
     } on PlatformException catch (error) {

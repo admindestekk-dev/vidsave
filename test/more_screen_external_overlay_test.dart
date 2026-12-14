@@ -27,6 +27,7 @@ void main() {
   late bool hasUsageAccess;
   late bool enabled;
   late bool notificationsEnabled;
+  late bool ignoringBatteryOptimizations;
   late List<String> methods;
 
   setUp(() {
@@ -35,6 +36,7 @@ void main() {
     hasUsageAccess = false;
     enabled = false;
     notificationsEnabled = true;
+    ignoringBatteryOptimizations = true;
     methods = [];
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -61,6 +63,10 @@ void main() {
               };
             case 'start':
               enabled = true;
+              return null;
+            case 'isIgnoringBatteryOptimizations':
+              return ignoringBatteryOptimizations;
+            case 'openBatteryOptimizationSettings':
               return null;
             default:
               return null;
@@ -148,6 +154,44 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(find.text('Bildirim Ayarları'), findsNothing);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('offers battery settings when first enabling the overlay', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    canDrawOverlays = true;
+    ignoringBatteryOptimizations = false;
+    try {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MoreScreen(
+              store: _FakeSettingsStore(),
+              resolver: _FakeResolver(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final switchFinder = find.byKey(
+        const ValueKey('external_app_download_overlay_switch'),
+      );
+      await tester.ensureVisible(switchFinder);
+      await tester.tap(switchFinder);
+      await tester.pump();
+
+      expect(find.text('Battery settings'), findsOneWidget);
+      await tester.tap(find.text('Open battery settings'));
+      await tester.pumpAndSettle();
+
+      expect(methods, contains('openBatteryOptimizationSettings'));
+      expect(tester.widget<SwitchListTile>(switchFinder).value, isTrue);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       debugDefaultTargetPlatformOverride = null;

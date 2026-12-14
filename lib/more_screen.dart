@@ -16,7 +16,6 @@ import 'external_app_download_overlay.dart';
 import 'locale_service.dart';
 import 'media_downloader.dart';
 import 'privacy_policy_screen.dart';
-import 'profile_screen.dart';
 import 'screens/private_vault_screen.dart';
 import 'storage_service.dart';
 import 'theme_service.dart';
@@ -52,7 +51,6 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
   static const _accent = Color(0xFF006673);
 
   AuthService get _authService => widget.authService ?? AuthService.instance;
-  late Future<bool> _hasStoredSession = _authService.hasStoredSession;
   late Future<String?> _supportUserId = _loadSupportUserId();
   late Future<bool> _privacyOptionsRequired;
 
@@ -99,7 +97,7 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
         if (status.hasRequiredPermissions) {
           _enableOverlayAfterPermissions = false;
           if (!status.enabled) {
-            await ExternalAppDownloadOverlay.start();
+            await _startOverlayAndOfferBatterySettings();
             status = await ExternalAppDownloadOverlay.getStatus();
           }
         }
@@ -141,7 +139,7 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
         _enableOverlayAfterPermissions = true;
         await ExternalAppDownloadOverlay.requestNextPermission();
       } else {
-        await ExternalAppDownloadOverlay.start();
+        await _startOverlayAndOfferBatterySettings();
       }
       await _refreshExternalOverlayStatus();
     } catch (error) {
@@ -152,6 +150,42 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
     } finally {
       AdmobService.instance.endPermissionRequest();
       if (mounted) setState(() => _externalOverlayLoading = false);
+    }
+  }
+
+  Future<void> _startOverlayAndOfferBatterySettings() async {
+    await ExternalAppDownloadOverlay.start();
+    if (!mounted || !_supportsExternalAppOverlay) return;
+    final isIgnoringBatteryOptimizations =
+        await ExternalAppDownloadOverlay.isIgnoringBatteryOptimizations();
+    if (!mounted || isIgnoringBatteryOptimizations) return;
+
+    final isTurkish = Localizations.localeOf(context).languageCode == 'tr';
+    final openSettings = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(isTurkish ? 'Pil ayarları' : 'Battery settings'),
+        content: Text(
+          isTurkish
+              ? 'Android pil kısıtlamaları diğer uygulamalardaki indirme düğmesinin arka planda durmasına neden olabilir. İsterseniz pil optimizasyonu ayarlarını açıp VidSave için kısıtlamayı kaldırabilirsiniz.'
+              : 'Android battery restrictions may stop the download button from running in the background. You can optionally open battery optimization settings and remove the restriction for VidSave.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(isTurkish ? 'Şimdi değil' : 'Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(
+              isTurkish ? 'Pil ayarlarını aç' : 'Open battery settings',
+            ),
+          ),
+        ],
+      ),
+    );
+    if (openSettings == true && mounted) {
+      await ExternalAppDownloadOverlay.openBatteryOptimizationSettings();
     }
   }
 
@@ -393,66 +427,6 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 10),
 
-              FutureBuilder<bool>(
-                future: _hasStoredSession,
-                builder: (context, snapshot) {
-                  if (snapshot.data != true) return const SizedBox.shrink();
-                  return Column(
-                    children: [
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(
-                          Icons.account_circle_outlined,
-                          color: _accent,
-                        ),
-                        title: Text(context.tr('account_profile')),
-                        subtitle: Text(context.tr('account_details')),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              icon: const Icon(Icons.logout_rounded, size: 20),
-                              tooltip: context.tr('logout'),
-                              onPressed: _logout,
-                            ),
-                            const Icon(
-                              Icons.arrow_forward_ios_rounded,
-                              size: 16,
-                            ),
-                          ],
-                        ),
-                        onTap: () {
-                          Navigator.of(context)
-                              .push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => ProfileScreen(
-                                    authService: _authService,
-                                    onLoggedOut: () {
-                                      setState(() {
-                                        _hasStoredSession =
-                                            _authService.hasStoredSession;
-                                        _supportUserId = _loadSupportUserId();
-                                      });
-                                    },
-                                  ),
-                                ),
-                              )
-                              .then((_) {
-                                if (mounted) {
-                                  setState(() {
-                                    _hasStoredSession =
-                                        _authService.hasStoredSession;
-                                    _supportUserId = _loadSupportUserId();
-                                  });
-                                }
-                              });
-                        },
-                      ),
-                      const Divider(),
-                    ],
-                  );
-                },
-              ),
               ValueListenableBuilder<Locale?>(
                 valueListenable: LocaleService.localeNotifier,
                 builder: (context, currentLocale, _) {
@@ -862,23 +836,6 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _logout() async {
-    try {
-      await _authService.logout();
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(context.tr('logout_failed'))));
-      return;
-    }
-
-    if (!mounted) return;
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute<void>(builder: (_) => const WelcomeScreen()),
-      (route) => false,
-    );
-  }
-
   void _confirmDeleteAccount(BuildContext context) {
     showDialog<void>(
       context: context,
@@ -932,10 +889,7 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
       await UserIdentityService.clearUserId();
 
       if (!mounted) return;
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute<void>(builder: (_) => const WelcomeScreen()),
-        (route) => false,
-      );
+      Navigator.of(context).popUntil((route) => route.isFirst);
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

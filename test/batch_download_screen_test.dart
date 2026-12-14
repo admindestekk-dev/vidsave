@@ -235,11 +235,11 @@ void main() {
         final textFields = find.byType(TextField);
         await tester.enterText(
           textFields.at(0),
-          'https://tiktok.com/@user/video/1',
+          'https://tiktok.com/@user/video/3',
         );
         await tester.enterText(
           textFields.at(1),
-          'https://vimeo.com/video/2',
+          'https://vimeo.com/video/4',
         );
         await tester.pumpAndSettle();
 

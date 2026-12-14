@@ -75,7 +75,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: QuickDownloadDialog(
-            videoTitle: 'https://example.com/test.mp4',
+            videoTitle: 'https://example.com/test-preselected.mp4',
             initialDownloadKind: DownloadKind.video,
             resolver: fakeResolver,
             downloader: MediaDownloader(),

@@ -28,9 +28,7 @@ void main() {
   testWidgets('splash hands over to the home page after its duration', (
     WidgetTester tester,
   ) async {
-    SharedPreferences.setMockInitialValues({
-      WelcomeScreen.prefKeyHasSeenWelcome: true,
-    });
+    SharedPreferences.setMockInitialValues({});
 
     await tester.pumpWidget(const MaterialApp(home: SplashScreen()));
 
@@ -40,5 +38,6 @@ void main() {
     await tester.pump(const Duration(milliseconds: 700));
 
     expect(find.byType(VidSaveHomePage), findsOneWidget);
+    expect(find.byType(WelcomeScreen), findsNothing);
   });
 }

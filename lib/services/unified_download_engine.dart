@@ -16,6 +16,7 @@ import '../storage_service.dart';
 import 'api_service.dart';
 import 'download_manager.dart';
 import '../youtube_restriction.dart';
+import 'download_request_deduplicator.dart';
 import 'pro_server_reward_service.dart';
 import 'review_service.dart';
 
@@ -126,18 +127,14 @@ class UnifiedDownloadEngine {
     MediaDownloader? fallbackDownloader,
     bool showSystemNotifications = true,
     bool showDownloadInterstitial = true,
+    String? deduplicationKey,
+    String? deduplicationToken,
   }) async {
     final extractedUrl = ClipboardAutoDownloadService.extractUrl(rawUrl);
     final urlToDownload = (extractedUrl != null && extractedUrl.isNotEmpty)
         ? extractedUrl
         : rawUrl.trim();
     ensureNotYouTubeUrl(urlToDownload);
-    if (showDownloadInterstitial) {
-      await AdmobService.instance.showDownloadInterstitial();
-    }
-    final hasPriorityCredit = await ProServerRewardService.instance
-        .hasPriorityCredits();
-    final effectiveHeight = hasPriorityCredit ? 0 : height;
     final cleanUrl = evrenselTemizUrl(urlToDownload);
     final targetUrl = cleanUrl.isNotEmpty ? cleanUrl : urlToDownload;
     final isAudio =
@@ -148,6 +145,15 @@ class UnifiedDownloadEngine {
         type.toLowerCase() == 'picture' ||
         type.toLowerCase() == 'foto';
     final normalizedType = isAudio ? 'mp3' : (isPhoto ? 'photo' : 'video');
+    final requestLease = await DownloadRequestDeduplicator.instance.tryStart(
+      targetUrl,
+      normalizedType,
+      nativeKey: deduplicationKey,
+      queueToken: deduplicationToken,
+    );
+    if (requestLease == null) {
+      throw const DuplicateDownloadRequestException();
+    }
 
     final notifService = DownloadNotificationService.instance;
     final notificationId = notifService.allocateNotificationId();
@@ -162,17 +168,23 @@ class UnifiedDownloadEngine {
     int? lastReceivedBytes;
     String downloadSpeed = '0 KB/s';
 
-    final taskId = DateTime.now().millisecondsSinceEpoch.toString();
-    DownloadManager.instance.startTask(
-      id: taskId,
-      title: defaultTitle,
-      url: targetUrl,
-      type: normalizedType,
-    );
-
-    onStatus?.call('İndiriliyor…');
-
+    final taskId = DateTime.now().microsecondsSinceEpoch.toString();
+    late final int? effectiveHeight;
     try {
+      if (showDownloadInterstitial) {
+        await AdmobService.instance.showDownloadInterstitial();
+      }
+      final hasPriorityCredit = await ProServerRewardService.instance
+          .hasPriorityCredits();
+      effectiveHeight = hasPriorityCredit ? 0 : height;
+      DownloadManager.instance.startTask(
+        id: taskId,
+        title: defaultTitle,
+        url: targetUrl,
+        type: normalizedType,
+      );
+      onStatus?.call('İndiriliyor…');
+
       // -----------------------------------------------------------------------
       // 1. AŞAMA: HIZLI İNDİRME PANELİ SUNUCU ALTYAPISI (ApiService Render Pro)
       // -----------------------------------------------------------------------
@@ -453,6 +465,7 @@ class UnifiedDownloadEngine {
       final downloader = fallbackDownloader ?? MediaDownloader();
       final downloadedFile = await downloader.download(
         media,
+        publishToMediaStore: false,
         onProgress: (received, total) {
           final now = DateTime.now();
           if (lastProgressTime != null && lastReceivedBytes != null) {
@@ -613,6 +626,8 @@ class UnifiedDownloadEngine {
         );
       }
       rethrow;
+    } finally {
+      await requestLease.release();
     }
   }
 }

@@ -40,8 +40,14 @@ class ExternalShareDownloadService : Service() {
         private const val PUBLIC_DOWNLOADS_CHANNEL = "vidsave/public_downloads"
     }
 
-    private data class QueuedDownload(val url: String, val type: String)
+    private data class QueuedDownload(
+        val url: String,
+        val type: String,
+        val key: String,
+        val token: String,
+    )
     private val pendingUrls = ArrayDeque<QueuedDownload>()
+    private var activeQueuedDownload: QueuedDownload? = null
     private var engine: FlutterEngine? = null
     private var methodChannel: MethodChannel? = null
     private var completedDownloads = 0
@@ -59,14 +65,32 @@ class ExternalShareDownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val sharedUrl = intent?.getStringExtra(EXTRA_SHARED_URL)
-        val mediaType = intent?.getStringExtra(EXTRA_MEDIA_TYPE) ?: "video"
+        val mediaType = normalizeMediaType(intent?.getStringExtra(EXTRA_MEDIA_TYPE))
+        var rejectedDuplicate = false
         if (!sharedUrl.isNullOrBlank()) {
-            pendingUrls.addLast(QueuedDownload(sharedUrl, mediaType))
+            val url = sharedUrl.trim()
+            val reservation = DownloadRequestRegistry.enqueue(
+                applicationContext,
+                url,
+                mediaType,
+            )
+            if (reservation != null) {
+                pendingUrls.addLast(
+                    QueuedDownload(url, mediaType, reservation.first, reservation.second),
+                )
+            } else {
+                rejectedDuplicate = true
+                Log.d("VidSaveShare", "Ignoring a duplicate queued download request")
+            }
         } else if (pendingUrls.isEmpty() && engine == null) {
             lastError = "Paylaşılan metinde geçerli bir video bağlantısı bulunamadı."
         }
 
         if (engine == null) {
+            if (rejectedDuplicate) {
+                stopSelfResult(startId)
+                return START_NOT_STICKY
+            }
             startBackgroundFlutterEngine()
         }
         return START_REDELIVER_INTENT
@@ -97,6 +121,12 @@ class ExternalShareDownloadService : Service() {
     private fun installMethodChannels(backgroundEngine: FlutterEngine) {
         AdOperationCounter.register(applicationContext, backgroundEngine)
         ReviewDownloadCounter.register(applicationContext, backgroundEngine)
+        MethodChannel(
+            backgroundEngine.dartExecutor.binaryMessenger,
+            DownloadRequestRegistry.CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            DownloadRequestRegistry.handle(applicationContext, call, result)
+        }
         methodChannel = MethodChannel(
             backgroundEngine.dartExecutor.binaryMessenger,
             METHOD_CHANNEL,
@@ -105,10 +135,23 @@ class ExternalShareDownloadService : Service() {
                 when (call.method) {
                     "takeNextUrl" -> {
                         val next = if (pendingUrls.isEmpty()) null else pendingUrls.removeFirst()
+                        activeQueuedDownload = next
                         result.success(
                             if (next == null) null
-                            else mapOf("url" to next.url, "type" to next.type)
+                            else mapOf(
+                                "url" to next.url,
+                                "type" to next.type,
+                                "deduplicationKey" to next.key,
+                                "deduplicationToken" to next.token,
+                            )
                         )
+                    }
+                    "completeCurrentUrl" -> {
+                        activeQueuedDownload?.let {
+                            DownloadRequestRegistry.releaseQueued(it.key, it.token)
+                        }
+                        activeQueuedDownload = null
+                        result.success(null)
                     }
                     "updateProgress" -> {
                         val progress = call.argument<Int>("progress")
@@ -150,6 +193,13 @@ class ExternalShareDownloadService : Service() {
         }
     }
 
+    private fun normalizeMediaType(type: String?): String =
+        when (type?.trim()?.lowercase(Locale.ROOT)) {
+            "mp3", "audio" -> "mp3"
+            "photo", "image", "picture" -> "photo"
+            else -> "video"
+        }
+
     private fun updateProgress(progress: Int?, speed: String) {
         val percent = progress?.coerceIn(0, 100)
         val message = if (percent == null) {
@@ -157,6 +207,7 @@ class ExternalShareDownloadService : Service() {
         } else {
             "%$percent indiriliyor${if (speed.isBlank()) "" else " • $speed"}"
         }
+
         notificationManager.notify(
             FOREGROUND_NOTIFICATION_ID,
             buildProgressNotification(percent, message),
@@ -174,6 +225,7 @@ class ExternalShareDownloadService : Service() {
     }
 
     private fun finishDownloads(success: Boolean) {
+        releaseQueueReservations()
         if (success) {
             vibrateCompletion()
         }
@@ -299,6 +351,18 @@ class ExternalShareDownloadService : Service() {
             )
         } else {
             startForeground(FOREGROUND_NOTIFICATION_ID, notification)
+        }
+
+    }
+
+    private fun releaseQueueReservations() {
+        activeQueuedDownload?.let {
+            DownloadRequestRegistry.releaseQueued(it.key, it.token)
+        }
+        activeQueuedDownload = null
+        while (pendingUrls.isNotEmpty()) {
+            val queued = pendingUrls.removeFirst()
+            DownloadRequestRegistry.releaseQueued(queued.key, queued.token)
         }
     }
 
@@ -433,6 +497,7 @@ class ExternalShareDownloadService : Service() {
         }
 
     override fun onDestroy() {
+        releaseQueueReservations()
         methodChannel?.setMethodCallHandler(null)
         engine?.destroy()
         engine = null
