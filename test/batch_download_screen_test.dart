@@ -205,10 +205,6 @@ void main() {
       await _waitForCompletedDownloads(tester, 2);
       expect(downloader.downloadedFiles.length, 2);
       expect(
-        (await SharedPreferences.getInstance()).getInt('ad_started_operations'),
-        1,
-      );
-      expect(
         (await SharedPreferences.getInstance()).getInt('review_pending_downloads'),
         2,
       );

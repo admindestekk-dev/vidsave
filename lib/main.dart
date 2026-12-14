@@ -112,7 +112,7 @@ Future<void> _runExternalShareDownloads() async {
           rawUrl: url,
           type: downloadType,
           showSystemNotifications: false,
-          showInterstitialAtStart: false,
+          showDownloadInterstitial: false,
           onProgress: (_, _, progress, speed, _) {
             final percent = progress == null
                 ? null
@@ -375,7 +375,6 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
       widget.mediaDownloader ?? MediaDownloader();
 
   Timer? _clipboardPollingTimer;
-  bool _wasBackgrounded = false;
   bool _showingResumeTransition = false;
 
   @override
@@ -389,6 +388,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
       _checkClipboard(checkOverlayRequest: true);
       _checkForAppUpdatesSilently();
       unawaited(ReviewService.instance.requestPendingReview());
+      unawaited(_handleResume());
     });
     // Kullanıcı uygulama içindeyken (tarayıcıda veya başka sekmedeyken)
     // yeni bir bağlantıyı kopyaladığı an indirme penceresinin hemen açılabilmesi için
@@ -416,30 +416,19 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) {
-      _wasBackgrounded = true;
-      AdmobService.instance.noteAppBackgrounded();
-    }
     if (state == AppLifecycleState.resumed) {
-      final showAd = _wasBackgrounded &&
-          !AdmobService.instance.consumeResumeAdSuppression();
-      _wasBackgrounded = false;
-      unawaited(_handleResume(showAd));
+      unawaited(_handleResume());
     }
   }
 
-  Future<void> _handleResume(bool showAd) async {
-    if (showAd &&
-        !_isClipboardPromptShowing &&
-        !_isCheckingClipboard &&
-        AdmobService.instance.canAttemptAppOpen) {
-      setState(() => _showingResumeTransition = true);
-      try {
-        await WidgetsBinding.instance.endOfFrame;
-        if (mounted) await AdmobService.instance.showAppOpenAdIfAvailable();
-      } finally {
-        if (mounted) setState(() => _showingResumeTransition = false);
-      }
+  Future<void> _handleResume() async {
+    if (!mounted) return;
+    setState(() => _showingResumeTransition = true);
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted) await AdmobService.instance.showAppOpenAdIfAvailable();
+    } finally {
+      if (mounted) setState(() => _showingResumeTransition = false);
     }
     if (!mounted) return;
     await _checkClipboard(checkOverlayRequest: true);
@@ -809,7 +798,9 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
                   ),
                   textDirection: Directionality.of(context),
                 )..layout();
-                if (painter.width > maxLabelWidth) maxLabelWidth = painter.width;
+                if (painter.width > maxLabelWidth) {
+                  maxLabelWidth = painter.width;
+                }
                 painter.dispose();
               }
               final fontSize = maxLabelWidth > 0

@@ -133,7 +133,7 @@ class _BatchDownloadScreenState extends State<BatchDownloadScreen> {
       return;
     }
 
-    await AdmobService.instance.recordDownloadStart();
+    await AdmobService.instance.showDownloadInterstitial();
     if (!mounted) return;
     await _executeQueueDownload(filledIndices);
   }
@@ -201,7 +201,7 @@ class _BatchDownloadScreenState extends State<BatchDownloadScreen> {
             },
             fallbackResolver: effectiveResolver,
             fallbackDownloader: effectiveDownloader,
-            countForInterstitial: false,
+            showDownloadInterstitial: false,
           );
 
           final fileName = downloadedFile.path

@@ -1,10 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// VidSave ödüllü reklam muafiyet kredileri.
+/// VidSave rewarded-ad quality-priority credits.
 ///
-/// Kullanıcı ödüllü reklamı tamamladığında üç başarılı indirme boyunca
-/// geçiş reklamı gösterilmez.
+/// Each credit upgrades one successful download to the best available quality.
 class ProServerRewardService {
   ProServerRewardService._();
   static final ProServerRewardService instance = ProServerRewardService._();
@@ -23,7 +22,7 @@ class ProServerRewardService {
     _isInitialized = true;
   }
 
-  /// Mevcut muafiyet kredisi sayısını döndürür.
+  /// Returns the number of available quality-priority credits.
   Future<int> getCredits() async {
     final prefs = await SharedPreferences.getInstance();
     final credits = prefs.getInt(prefKeyProCredits) ?? 0;
@@ -31,7 +30,7 @@ class ProServerRewardService {
     return credits;
   }
 
-  /// Reklam izleme ödülü olarak kredi ekler (varsayılan +3).
+  /// Adds quality-priority credits as the rewarded-ad benefit (default +3).
   Future<int> addCredits([int amount = rewardCreditsPerAd]) async {
     final prefs = await SharedPreferences.getInstance();
     final current = prefs.getInt(prefKeyProCredits) ?? 0;
@@ -46,8 +45,7 @@ class ProServerRewardService {
     return updated;
   }
 
-  /// Bir indirme tamamlandığında 1 kredi düşer.
-  /// Kredi varsa `true`, kredi 0 ise `false` döner.
+  /// Consumes one credit after a successful download.
   Future<bool> consumeCredit() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -74,8 +72,8 @@ class ProServerRewardService {
     }
   }
 
-  /// Geçiş reklamı muafiyetinin aktif olup olmadığını kontrol eder.
-  Future<bool> isProServerActive() async {
+  /// Checks whether a quality-priority credit is available.
+  Future<bool> hasPriorityCredits() async {
     final credits = await getCredits();
     return credits > 0;
   }

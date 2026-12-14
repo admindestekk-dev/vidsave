@@ -2,15 +2,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-import 'services/ad_frequency_policy.dart';
 import 'services/ad_shield_service.dart';
 import 'services/download_manager.dart';
-import 'services/pro_server_reward_service.dart';
 
 /// VidSave AdMob manager.
 class AdmobService {
@@ -52,13 +48,7 @@ class AdmobService {
   InterstitialAd? _interstitialAd;
   AppOpenAd? _appOpenAd;
   DateTime? _appOpenLoadTime;
-  DateTime? _lastInterstitialShownTime;
-  DateTime? _lastAppOpenShownTime;
-  Future<void>? _counterUpdate;
-  static const _counterChannel = MethodChannel('vidsave/ad_operation_counter');
-  static const _operationCountKey = 'ad_started_operations';
-  static const _interstitialTimeKey = 'ad_last_interstitial_shown';
-  static const _appOpenTimeKey = 'ad_last_app_open_shown';
+  bool _appOpenRequested = false;
 
   bool _isLoading = false;
   bool _isLoadingInterstitial = false;
@@ -67,7 +57,6 @@ class AdmobService {
   Completer<void>? _fullScreenAdDone;
   bool _fullScreenRequestInProgress = false;
   int _permissionRequests = 0;
-  bool _skipNextResume = false;
   int _activeBatches = 0;
   bool _isInitialized = false;
   Future<void>? _initialization;
@@ -90,23 +79,8 @@ class AdmobService {
     final activeAd = _fullScreenAdDone;
     if (activeAd != null) await activeAd.future;
   }
+
   void endPermissionRequest() => _permissionRequests--;
-  void skipNextResumeAd() => _skipNextResume = true;
-  void noteAppBackgrounded() {
-    if (_permissionRequests > 0 ||
-        _consentUpdate != null ||
-        _isShowingFullScreenAd ||
-        _fullScreenRequestInProgress) {
-      _skipNextResume = true;
-    }
-  }
-
-  bool consumeResumeAdSuppression() {
-    final suppressed = _skipNextResume || _permissionRequests > 0;
-    _skipNextResume = false;
-    return suppressed;
-  }
-
   void _setFullScreenAdShowing(bool showing) {
     _isShowingFullScreenAd = showing;
     if (showing) {
@@ -125,76 +99,11 @@ class AdmobService {
       DownloadManager.instance.activeTasks.any(
         (task) => task.isDownloading || task.isPaused,
       );
-
   void beginBatch() => _activeBatches++;
   void endBatch() => _activeBatches--;
 
-  Future<int> _recordOperationCount() async {
-    if (!kIsWeb && Platform.isAndroid && !isRunningInTest) {
-      final count = await _counterChannel.invokeMethod<int>('recordStart');
-      if (count == null) throw StateError('Operation counter returned no value');
-      return count;
-    }
-    final previous = _counterUpdate;
-    final done = Completer<void>();
-    _counterUpdate = done.future;
-    try {
-      if (previous != null) await previous;
-      final prefs = await SharedPreferences.getInstance();
-      final count = (prefs.getInt(_operationCountKey) ?? 0) + 1;
-      if (!await prefs.setInt(_operationCountKey, count)) {
-        throw StateError('Could not persist started operation count');
-      }
-      return count;
-    } finally {
-      if (identical(_counterUpdate, done.future)) _counterUpdate = null;
-      done.complete();
-    }
-  }
-
-  /// Records one user download request before it starts.
-  Future<int?> recordDownloadStart({bool showInterstitial = true}) async {
-    try {
-      final count = await _recordOperationCount();
-      if (count % 2 == 0 && showInterstitial && _isForeground) {
-        await showInterstitialAd(startedOperations: count);
-      }
-      return count;
-    } catch (error, stackTrace) {
-      debugPrint('Reklam işlem sayacı kaydedilemedi: $error\n$stackTrace');
-      return null;
-    }
-  }
-
-  Future<int> _readOperationCount() async {
-    if (!kIsWeb && Platform.isAndroid && !isRunningInTest) {
-      final count = await _counterChannel.invokeMethod<int>('getCount');
-      if (count == null) throw StateError('Operation counter returned no value');
-      return count;
-    }
-    final pendingUpdate = _counterUpdate;
-    if (pendingUpdate != null) await pendingUpdate;
-    return (await SharedPreferences.getInstance()).getInt(_operationCountKey) ?? 0;
-  }
-
-  Future<DateTime?> _readShownTime(String key) async {
-    final prefs = await SharedPreferences.getInstance();
-    final milliseconds = prefs.getInt(key);
-    return milliseconds == null
-        ? null
-        : DateTime.fromMillisecondsSinceEpoch(milliseconds);
-  }
-
-  Future<void> _saveShownTime(String key, DateTime time) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!await prefs.setInt(key, time.millisecondsSinceEpoch)) {
-        throw StateError('Could not persist ad impression time');
-      }
-    } catch (error, stackTrace) {
-      debugPrint('Reklam gösterim zamanı kaydedilemedi: $error\n$stackTrace');
-    }
-  }
+  /// Shows an interstitial for a user-initiated download.
+  Future<bool> showDownloadInterstitial() => showInterstitialAd();
 
   /// AdMob SDK başlatma metodu (main.dart veya ilk ihtiyaçta çağrılır)
   Future<void> initialize() async {
@@ -282,17 +191,17 @@ class AdmobService {
     }
   }
 
-  Future<bool> showInterstitialAd({int startedOperations = 0}) async {
+  Future<bool> showInterstitialAd() async {
     if (_fullScreenRequestInProgress || _isShowingFullScreenAd) return false;
     _fullScreenRequestInProgress = true;
     try {
-      return await _showInterstitialAd(startedOperations);
+      return await _showInterstitialAd();
     } finally {
       _fullScreenRequestInProgress = false;
     }
   }
 
-  Future<bool> _showInterstitialAd(int startedOperations) async {
+  Future<bool> _showInterstitialAd() async {
     if (!enableAds ||
         isRunningInTest ||
         kIsWeb ||
@@ -306,32 +215,12 @@ class AdmobService {
       debugPrint('AdmobService: Cihaz reklam engeli altında, Interstitial atlandı.');
       return false;
     }
-    final hasRewardExemption =
-        await ProServerRewardService.instance.isProServerActive();
     if (_isShowingFullScreenAd) return false;
     if (!_isInitialized || !_canRequestAds) return false;
-    try {
-      _lastInterstitialShownTime ??= await _readShownTime(_interstitialTimeKey);
-    } catch (error, stackTrace) {
-      debugPrint('Interstitial zamanı okunamadı: $error\n$stackTrace');
-      return false;
-    }
-    if (!AdFrequencyPolicy.canShowInterstitial(
-      startedOperations: startedOperations,
-      hasRewardExemption: hasRewardExemption,
-      now: DateTime.now(),
-      lastShown: _lastInterstitialShownTime,
-    )) {
-      return false;
-    }
-    try {
-      if (await _readOperationCount() != startedOperations) return false;
-    } catch (error, stackTrace) {
-      debugPrint('Reklam işlem sayacı okunamadı: $error\n$stackTrace');
-      return false;
-    }
-    if (!_isForeground || _isShowingFullScreenAd || _hasActiveDownloads ||
-        _permissionRequests > 0 || _consentUpdate != null) {
+    if (!_isForeground ||
+        _isShowingFullScreenAd ||
+        _permissionRequests > 0 ||
+        _consentUpdate != null) {
       return false;
     }
 
@@ -343,14 +232,9 @@ class AdmobService {
 
     _interstitialAd = null;
     _setFullScreenAdShowing(true);
-    final completer = Completer<bool>();
+    unawaited(loadInterstitialAd());
 
     ad.fullScreenContentCallback = FullScreenContentCallback<InterstitialAd>(
-      onAdShowedFullScreenContent: (ad) {
-        final now = DateTime.now();
-        _lastInterstitialShownTime = now;
-        unawaited(_saveShownTime(_interstitialTimeKey, now));
-      },
       onAdClicked: (ad) {
         debugPrint('AdmobService: Interstitial tıklandı, AdShieldService kaydı alınıyor.');
         unawaited(AdShieldService.instance.registerAdClick());
@@ -359,26 +243,24 @@ class AdmobService {
         _setFullScreenAdShowing(false);
         ad.dispose();
         unawaited(loadInterstitialAd());
-        if (!completer.isCompleted) completer.complete(true);
       },
       onAdFailedToShowFullScreenContent: (ad, error) {
         _setFullScreenAdShowing(false);
         debugPrint('AdmobService: Interstitial gösterilemedi: $error');
         ad.dispose();
         unawaited(loadInterstitialAd());
-        if (!completer.isCompleted) completer.complete(false);
       },
     );
     try {
       await ad.show();
+      return true;
     } catch (error, stackTrace) {
       _setFullScreenAdShowing(false);
       debugPrint('Interstitial gösterilemedi: $error\n$stackTrace');
       ad.dispose();
       unawaited(loadInterstitialAd());
-      if (!completer.isCompleted) completer.complete(false);
+      return false;
     }
-    return completer.future;
   }
 
   /// App Open (Uygulama Açılış) reklamını önceden yükler
@@ -402,6 +284,9 @@ class AdmobService {
             _appOpenLoadTime = DateTime.now();
             _isLoadingAppOpen = false;
             debugPrint('AdmobService: App Open reklam yüklendi.');
+            if (_appOpenRequested) {
+              unawaited(showAppOpenAdIfAvailable());
+            }
           },
           onAdFailedToLoad: (error) {
             _isLoadingAppOpen = false;
@@ -419,8 +304,10 @@ class AdmobService {
   /// Uygulama arka plandan ön plana geldiğinde App Open reklamını gösterir.
   Future<bool> showAppOpenAdIfAvailable() async {
     if (_fullScreenRequestInProgress || _isShowingFullScreenAd) return false;
+    _appOpenRequested = true;
     _fullScreenRequestInProgress = true;
     try {
+      await initialize();
       return await _showAppOpenAdIfAvailable();
     } finally {
       _fullScreenRequestInProgress = false;
@@ -443,16 +330,7 @@ class AdmobService {
     }
     if (_isShowingFullScreenAd) return false;
     if (!_isInitialized || !_canRequestAds) return false;
-    try {
-      _lastAppOpenShownTime ??= await _readShownTime(_appOpenTimeKey);
-    } catch (error, stackTrace) {
-      debugPrint('App Open zamanı okunamadı: $error\n$stackTrace');
-      return false;
-    }
-    if (!AdFrequencyPolicy.canShowAppOpen(DateTime.now(), _lastAppOpenShownTime)) {
-      return false;
-    }
-    if (!_isForeground || _isShowingFullScreenAd || _hasActiveDownloads ||
+    if (!_isForeground || _isShowingFullScreenAd ||
         _permissionRequests > 0 || _consentUpdate != null) {
       return false;
     }
@@ -474,15 +352,11 @@ class AdmobService {
     }
 
     _appOpenAd = null;
+    _appOpenRequested = false;
     _setFullScreenAdShowing(true);
-    final completer = Completer<bool>();
+    unawaited(loadAppOpenAd());
 
     ad.fullScreenContentCallback = FullScreenContentCallback<AppOpenAd>(
-      onAdShowedFullScreenContent: (ad) {
-        final now = DateTime.now();
-        _lastAppOpenShownTime = now;
-        unawaited(_saveShownTime(_appOpenTimeKey, now));
-      },
       onAdClicked: (ad) {
         debugPrint('AdmobService: App Open tıklandı, AdShieldService kaydı alınıyor.');
         unawaited(AdShieldService.instance.registerAdClick());
@@ -491,26 +365,24 @@ class AdmobService {
         _setFullScreenAdShowing(false);
         ad.dispose();
         unawaited(loadAppOpenAd());
-        if (!completer.isCompleted) completer.complete(true);
       },
       onAdFailedToShowFullScreenContent: (ad, error) {
         _setFullScreenAdShowing(false);
         debugPrint('AdmobService: App Open gösterilemedi: $error');
         ad.dispose();
         unawaited(loadAppOpenAd());
-        if (!completer.isCompleted) completer.complete(false);
       },
     );
     try {
       await ad.show();
+      return true;
     } catch (error, stackTrace) {
       _setFullScreenAdShowing(false);
       debugPrint('App Open gösterilemedi: $error\n$stackTrace');
       ad.dispose();
       unawaited(loadAppOpenAd());
-      if (!completer.isCompleted) completer.complete(false);
+      return false;
     }
-    return completer.future;
   }
 
   @visibleForTesting

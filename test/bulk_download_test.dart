@@ -152,7 +152,7 @@ void main() {
   });
 
   group('BulkDownloadScreen UI', () {
-    testWidgets('a successful multi-file bulk download counts once', (tester) async {
+    testWidgets('a successful multi-file bulk download completes each item', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: BulkDownloadScreen(
@@ -170,10 +170,6 @@ void main() {
       await tester.tap(find.text('Toplu İndirmeyi Başlat (2 Link)'));
       await _waitForBulkCompletion(tester);
       expect(find.textContaining('2/2 Başarılı'), findsOneWidget);
-      expect(
-        (await SharedPreferences.getInstance()).getInt('ad_started_operations'),
-        1,
-      );
       expect(
         (await SharedPreferences.getInstance()).getInt('review_pending_downloads'),
         2,

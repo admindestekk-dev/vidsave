@@ -108,7 +108,7 @@ class _BulkDownloadScreenState extends State<BulkDownloadScreen> {
 
     _focusNode.unfocus();
 
-    await AdmobService.instance.recordDownloadStart();
+    await AdmobService.instance.showDownloadInterstitial();
     if (!mounted) return;
     await _executeBulkDownload(urls);
   }
@@ -171,7 +171,7 @@ class _BulkDownloadScreenState extends State<BulkDownloadScreen> {
             },
             fallbackResolver: widget.resolver,
             fallbackDownloader: widget.downloader,
-            countForInterstitial: false,
+            showDownloadInterstitial: false,
           );
 
           final fileName = file.path.split(Platform.pathSeparator).last;

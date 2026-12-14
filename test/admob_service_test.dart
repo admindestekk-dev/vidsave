@@ -9,6 +9,7 @@ import 'package:vid_downloader_app/admob_banner_widget.dart';
 import 'package:vid_downloader_app/admob_native_ad_widget.dart';
 import 'package:vid_downloader_app/admob_service.dart';
 import 'package:vid_downloader_app/services/pro_server_reward_service.dart';
+import 'package:vid_downloader_app/services/unified_download_engine.dart';
 import 'package:vid_downloader_app/widgets/pro_server_reward_card.dart';
 
 void main() {
@@ -95,6 +96,34 @@ void main() {
       expect(appOpenShown, isFalse);
     });
 
+    test('each download can request an interstitial without a frequency counter', () async {
+      final service = AdmobService.instance;
+
+      await service.showDownloadInterstitial();
+      await service.showDownloadInterstitial();
+
+      final preferences = await SharedPreferences.getInstance();
+      expect(preferences.getInt('ad_started_operations'), isNull);
+    });
+
+    test('a rejected download does not increment the review counter', () async {
+      SharedPreferences.setMockInitialValues({});
+
+      await expectLater(
+        UnifiedDownloadEngine.instance.download(
+          rawUrl: 'https://www.youtube.com/watch?v=example',
+          type: 'video',
+        ),
+        throwsA(isA<Exception>()),
+      );
+      expect(
+        (await SharedPreferences.getInstance()).getInt(
+          'review_pending_downloads',
+        ),
+        isNull,
+      );
+    });
+
     test('disabled ads bypass downloads without granting Pro rewards', () async {
       final service = AdmobService.instance;
       var downloads = 0;
@@ -155,12 +184,12 @@ void main() {
     test('ProServerRewardService adds and consumes credits correctly', () async {
       await ProServerRewardService.instance.clearCredits();
       expect(await ProServerRewardService.instance.getCredits(), 0);
-      expect(await ProServerRewardService.instance.isProServerActive(), isFalse);
+      expect(await ProServerRewardService.instance.hasPriorityCredits(), isFalse);
 
       final added = await ProServerRewardService.instance.addCredits(3);
       expect(added, 3);
       expect(await ProServerRewardService.instance.getCredits(), 3);
-      expect(await ProServerRewardService.instance.isProServerActive(), isTrue);
+      expect(await ProServerRewardService.instance.hasPriorityCredits(), isTrue);
 
       // 1 kredi harca
       final consumed = await ProServerRewardService.instance.consumeCredit();
@@ -170,7 +199,7 @@ void main() {
       await ProServerRewardService.instance.consumeCredit();
       await ProServerRewardService.instance.consumeCredit();
       expect(await ProServerRewardService.instance.getCredits(), 0);
-      expect(await ProServerRewardService.instance.isProServerActive(), isFalse);
+      expect(await ProServerRewardService.instance.hasPriorityCredits(), isFalse);
 
       // 0 iken tekrar harcanamaz
       expect(await ProServerRewardService.instance.consumeCredit(), isFalse);
@@ -196,7 +225,7 @@ void main() {
       }
 
       expect(find.byKey(const ValueKey('pro_server_reward_card')), findsOneWidget);
-      expect(find.text('Reklam izle, 3 başarılı indirme boyunca geçiş reklamı görme!'), findsOneWidget);
+      expect(find.text('Reklam izle, sonraki 3 indirmede en iyi kalite önceliği kazan!'), findsOneWidget);
       expect(find.byKey(const ValueKey('watch_pro_reward_button')), findsOneWidget);
 
       // Butona dokun ve ödülü kazan
@@ -204,7 +233,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(await ProServerRewardService.instance.getCredits(), 3);
-      expect(find.text('Geçiş reklamı muafiyeti • Kalan: 3 indirme'), findsOneWidget);
+      expect(find.text('En iyi kalite önceliği • Kalan: 3 indirme'), findsOneWidget);
     });
   });
 }

@@ -125,19 +125,19 @@ class UnifiedDownloadEngine {
     MediaResolver? fallbackResolver,
     MediaDownloader? fallbackDownloader,
     bool showSystemNotifications = true,
-    bool countForInterstitial = true,
-    bool showInterstitialAtStart = true,
+    bool showDownloadInterstitial = true,
   }) async {
     final extractedUrl = ClipboardAutoDownloadService.extractUrl(rawUrl);
     final urlToDownload = (extractedUrl != null && extractedUrl.isNotEmpty)
         ? extractedUrl
         : rawUrl.trim();
     ensureNotYouTubeUrl(urlToDownload);
-    if (countForInterstitial) {
-      await AdmobService.instance.recordDownloadStart(
-        showInterstitial: showInterstitialAtStart,
-      );
+    if (showDownloadInterstitial) {
+      await AdmobService.instance.showDownloadInterstitial();
     }
+    final hasPriorityCredit = await ProServerRewardService.instance
+        .hasPriorityCredits();
+    final effectiveHeight = hasPriorityCredit ? 0 : height;
     final cleanUrl = evrenselTemizUrl(urlToDownload);
     final targetUrl = cleanUrl.isNotEmpty ? cleanUrl : urlToDownload;
     final isAudio =
@@ -430,7 +430,7 @@ class UnifiedDownloadEngine {
       final media = await resolver.resolve(
         effectiveUri,
         kind,
-        height: height,
+        height: effectiveHeight,
         startTime: startTime,
         endTime: endTime,
         audioEffect: audioEffect,

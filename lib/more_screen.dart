@@ -139,7 +139,6 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
         await ExternalAppDownloadOverlay.stop();
       } else if (!status.hasRequiredPermissions) {
         _enableOverlayAfterPermissions = true;
-        AdmobService.instance.skipNextResumeAd();
         await ExternalAppDownloadOverlay.requestNextPermission();
       } else {
         await ExternalAppDownloadOverlay.start();
@@ -1139,7 +1138,6 @@ class _MoreScreenState extends State<MoreScreen> with WidgetsBindingObserver {
               TextButton(
                 onPressed: () async {
                   try {
-                    AdmobService.instance.skipNextResumeAd();
                     await ExternalAppDownloadOverlay.openNotificationSettings();
                   } catch (error) {
                     if (!mounted) return;

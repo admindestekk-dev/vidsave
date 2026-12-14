@@ -44,7 +44,7 @@ class _ProServerRewardCardState extends State<ProServerRewardCard> {
             showMicroToast(
               context,
               message:
-                  '3 başarılı indirme boyunca geçiş reklamı gösterilmeyecek. (Toplam hak: $updatedCredits)',
+                  '3 indirmede en iyi kalite önceliği etkin. (Kalan hak: $updatedCredits)',
               isSuccess: true,
             );
           } catch (error, stackTrace) {
@@ -141,7 +141,7 @@ class _ProServerRewardCardState extends State<ProServerRewardCard> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Reklam izle, 3 başarılı indirme boyunca geçiş reklamı görme!',
+                        'Reklam izle, sonraki 3 indirmede en iyi kalite önceliği kazan!',
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w800,
@@ -187,7 +187,7 @@ class _ProServerRewardCardState extends State<ProServerRewardCard> {
                       Expanded(
                         child: Text(
                           isProActive
-                              ? 'Geçiş reklamı muafiyeti • Kalan: $credits indirme'
+                              ? 'En iyi kalite önceliği • Kalan: $credits indirme'
                               : 'İsteğe bağlı: Reklamı tamamlayarak ödül kazanın.',
                           style: TextStyle(
                             fontSize: 12,
