@@ -203,6 +203,11 @@ class UnifiedDownloadEngine {
             url: targetUrl,
             type: normalizedType,
           );
+          if (normalizedType != 'mp3' && analyzeResult.isAudio) {
+            throw const ApiException(
+              'Sunucu video yerine ses dosyası döndürdü.',
+            );
+          }
           if (!isPhoto && analyzeResult.isImage) {
             throw const ApiException(
               'Sunucu medya akışı yerine bir görsel döndürdü.',

@@ -119,6 +119,29 @@ void main() {
       expect(result('mp4', 'video.mp4', 'https://example.com/video.mp4?thumbnail=cover.jpg').isImage, isFalse);
     });
 
+    test('analyze sonucu video isteğinde ses uzantısı ile ayırt edilir', () {
+      AnalyzeResult result({
+        required String type,
+        required String ext,
+        required String filename,
+      }) => AnalyzeResult(
+        downloadUrl: 'https://example.com/download',
+        title: 'Test',
+        filename: filename,
+        type: type,
+        ext: ext,
+      );
+
+      expect(
+        result(type: 'video', ext: 'mp3', filename: 'video.mp3').isAudio,
+        isTrue,
+      );
+      expect(
+        result(type: 'video', ext: 'mp4', filename: 'video.mp4').isAudio,
+        isFalse,
+      );
+    });
+
     const settingsStore = _SettingsStore(
       BackendSettings(baseUrl: 'http://127.0.0.1', apiKey: 'test-key'),
     );

@@ -45,6 +45,30 @@ class AnalyzeResult {
         });
   }
 
+  bool get isAudio {
+    const audioExtensions = {
+      'mp3',
+      'm4a',
+      'aac',
+      'opus',
+      'ogg',
+      'wav',
+      'flac',
+      'webma',
+    };
+    final normalizedExt = ext.toLowerCase().replaceFirst(RegExp(r'^\.'), '');
+    final filenameExt = filename
+        .split(RegExp(r'[\\/]'))
+        .last
+        .split('.')
+        .last
+        .toLowerCase();
+    return type.toLowerCase() == 'audio' ||
+        type.toLowerCase() == 'mp3' ||
+        audioExtensions.contains(normalizedExt) ||
+        audioExtensions.contains(filenameExt);
+  }
+
   factory AnalyzeResult.fromJson(Map<String, dynamic> json) {
     final rawUrl =
         json['download_url']?.toString() ?? json['url']?.toString() ?? '';
