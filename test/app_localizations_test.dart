@@ -9,6 +9,10 @@ void main() {
       expect(l10n.text('nav_videos'), 'Videolar');
       expect(l10n.text('nav_music'), 'Müzik');
       expect(l10n.text('downloads_screen_title'), 'İndirilenler');
+      expect(
+        l10n.text('browser_media_protected_unsupported'),
+        'Bu medya kaynağı korumalı veya desteklenmiyor',
+      );
       expect(l10n.isRtl, isFalse);
     });
 

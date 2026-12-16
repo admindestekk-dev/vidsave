@@ -103,7 +103,8 @@ class UnifiedDownloadEngine {
   /// 'HIZLI İNDİRME PANELİ'nin kanıtlanmış akışını çalıştırır:
   /// 1. [ApiService.instance.analyze] ile Render Pro sunucusunda linki çözer.
   /// 2. Doğrudan akış adresi geldiyse [ApiService.instance.downloadFile] (Dio) ile telefona indirir.
-  /// 3. Sunucuya ulaşılamazsa veya manifest (.m3u8) geldiyse cihaz içi motor ile tamamlar.
+  /// 3. .m3u8 kaynaklarını önce backend'e yönlendirir; yerel indirme yalnızca
+  ///    doğrudan medya akışları için kullanılır.
   /// 4. Telefonun üst bildirim çubuğunu, canlı hızı ve yüzdeyi eş zamanlı günceller.
   /// 5. Veritabanına ([StorageService]) ve Galeri/Medya deposuna otomatik kaydeder.
   Future<File> download({
@@ -114,6 +115,9 @@ class UnifiedDownloadEngine {
     double? startTime,
     double? endTime,
     String? audioEffect,
+    Map<String, String> downloadHeaders = const {},
+    int? minimumDownloadBytes,
+    String? invalidMediaMessage,
     void Function(
       int received,
       int? total,
@@ -145,6 +149,7 @@ class UnifiedDownloadEngine {
         type.toLowerCase() == 'picture' ||
         type.toLowerCase() == 'foto';
     final normalizedType = isAudio ? 'mp3' : (isPhoto ? 'photo' : 'video');
+    final isSegmentedManifestUrl = targetUrl.toLowerCase().contains('.m3u8');
     final requestLease = await DownloadRequestDeduplicator.instance.tryStart(
       targetUrl,
       normalizedType,
@@ -197,7 +202,10 @@ class UnifiedDownloadEngine {
 
       AnalyzeResult? analyzeResult;
       if (!isCustomTestResolver &&
-          (isInstagram || targetUri == null || !isDirectMediaUrl(targetUri))) {
+          (isInstagram ||
+              isSegmentedManifestUrl ||
+              targetUri == null ||
+              !isDirectMediaUrl(targetUri))) {
         try {
           analyzeResult = await ApiService.instance.analyze(
             url: targetUrl,
@@ -214,7 +222,7 @@ class UnifiedDownloadEngine {
             );
           }
         } catch (serverErr) {
-          if (isInstagram) rethrow;
+          if (isInstagram || isSegmentedManifestUrl) rethrow;
           analyzeResult = null;
           debugPrint(
             'UnifiedDownloadEngine: Sunucu analizi yapılamadı ($serverErr), cihaz içi lokal motora geçiliyor...',
@@ -270,6 +278,8 @@ class UnifiedDownloadEngine {
             downloadUrl: analyzeResult.downloadUrl,
             savePath: savePath,
             headers: analyzeResult.headers,
+            minimumBytes: minimumDownloadBytes,
+            invalidResponseMessage: invalidMediaMessage,
             onProgress: (received, total) {
               final now = DateTime.now();
               if (lastProgressTime != null && lastReceivedBytes != null) {
@@ -424,11 +434,17 @@ class UnifiedDownloadEngine {
 
           return downloadedFile;
         } catch (serverStreamErr) {
-          if (isInstagram) rethrow;
+          if (isInstagram || isSegmentedManifestUrl) rethrow;
           debugPrint(
             'UnifiedDownloadEngine: Sunucu akış indirmesi başarısız oldu ($serverStreamErr). Cihaz içi emniyet motoruna geçiliyor...',
           );
         }
+      }
+
+      if (isSegmentedManifestUrl) {
+        throw const ApiException(
+          'Backend .m3u8 akışını indirilebilir videoya dönüştüremedi.',
+        );
       }
 
       // -----------------------------------------------------------------------
@@ -444,13 +460,39 @@ class UnifiedDownloadEngine {
               fallbackResolver is! BackendMediaResolver)
           ? fallbackResolver
           : ClientMediaResolver();
-      final media = await resolver.resolve(
+      final resolvedMedia = await resolver.resolve(
         effectiveUri,
         kind,
         height: effectiveHeight,
         startTime: startTime,
         endTime: endTime,
         audioEffect: audioEffect,
+      );
+      final resolvedDownloadHeaders = {
+        ...resolvedMedia.downloadHeaders,
+        ...downloadHeaders,
+      };
+      final sourceUri = Uri.tryParse(targetUrl);
+      if (sourceUri == null || sourceUri.origin != resolvedMedia.url.origin) {
+        resolvedDownloadHeaders.removeWhere(
+          (name, _) => name.toLowerCase() == 'cookie',
+        );
+      }
+      final media = ResolvedMedia(
+        url: resolvedMedia.url,
+        fileName: resolvedMedia.fileName,
+        mimeType: resolvedMedia.mimeType,
+        fileSizeInBytes: resolvedMedia.fileSizeInBytes,
+        downloadHeaders: resolvedDownloadHeaders,
+        audioUrl: resolvedMedia.audioUrl,
+        audioFileSizeInBytes: resolvedMedia.audioFileSizeInBytes,
+        startTime: resolvedMedia.startTime,
+        endTime: resolvedMedia.endTime,
+        audioEffect: resolvedMedia.audioEffect,
+        byteStreamProvider: resolvedMedia.byteStreamProvider,
+        audioByteStreamProvider: resolvedMedia.audioByteStreamProvider,
+        minimumDownloadBytes: minimumDownloadBytes,
+        invalidMediaMessage: invalidMediaMessage,
       );
 
       final displayTitle = media.fileName.trim().isNotEmpty

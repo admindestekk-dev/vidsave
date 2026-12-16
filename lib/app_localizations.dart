@@ -117,6 +117,8 @@ class AppLocalizations {
       'browser_download_yes': 'İndir',
       'browser_download_no': 'Hayır',
       'browser_load_error': 'Sayfa yüklenemedi',
+      'browser_media_protected_unsupported':
+          'Bu medya kaynağı korumalı veya desteklenmiyor',
       'quick_download_empty_url':
           'Lütfen geçerli bir video veya ses bağlantısı yapıştırın.',
       'quick_download_fetching_info': 'Medya bilgileri alınıyor…',
@@ -255,6 +257,8 @@ class AppLocalizations {
       'browser_download_yes': 'Download',
       'browser_download_no': 'No',
       'browser_load_error': 'Could not load the page',
+      'browser_media_protected_unsupported':
+          'This media source is protected or unsupported',
       'quick_download_empty_url': 'Please paste a valid video or audio link.',
       'quick_download_fetching_info': 'Fetching media info…',
       'quick_download_downloading_video': 'Downloading video…',

@@ -24,7 +24,7 @@ void main() {
 
   testWidgets('browser navigates to addresses and searches', (tester) async {
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: BrowserScreen(onDownload: (_) async {})),
+      home: Scaffold(body: BrowserScreen(onDownload: (_, _) async {})),
     ));
     await tester.pump();
 
@@ -40,29 +40,42 @@ void main() {
     expect(platform.controller.url!.host, 'www.google.com');
   });
 
-  testWidgets('video prompts once and downloads the page URL', (tester) async {
+  testWidgets('video prompts and downloads its source with WebView headers', (
+    tester,
+  ) async {
     String? downloaded;
+    Map<String, String>? downloadHeaders;
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: BrowserScreen(onDownload: (url) async {
+      home: Scaffold(body: BrowserScreen(onDownload: (url, headers) async {
         downloaded = url;
+        downloadHeaders = headers;
       })),
     ));
     await tester.pump();
     platform.view.open('https://example.com/page');
     await tester.pump();
     expect(platform.controller.script, contains('MutationObserver'));
-    platform.controller.onVideoPlay!(['https://example.com/page']);
-    platform.controller.onVideoPlay!(['https://example.com/page']);
+    platform.controller.onVideoPlay!([
+      {
+        'mediaUrl': 'https://cdn.example/video.mp4',
+        'pageUrl': 'https://example.com/page',
+      },
+    ]);
     await tester.pumpAndSettle();
     expect(find.text('Bu videoyu indirmek istiyor musunuz?'), findsOneWidget);
     await tester.tap(find.text('İndir'));
     await tester.pumpAndSettle();
-    expect(downloaded, 'https://example.com/page');
+    expect(downloaded, 'https://cdn.example/video.mp4');
+    expect(downloadHeaders, {
+      'Referer': 'https://example.com/page',
+      'User-Agent': 'FakeBrowser/1.0',
+      'Cookie': 'session=webview-token',
+    });
   });
 
   testWidgets('YouTube and stale page events cannot open a prompt', (tester) async {
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: BrowserScreen(onDownload: (_) async {})),
+      home: Scaffold(body: BrowserScreen(onDownload: (_, _) async {})),
     ));
     await tester.pump();
     for (final url in [
@@ -84,7 +97,7 @@ void main() {
   testWidgets('navigation dismisses a pending download prompt', (tester) async {
     var downloaded = false;
     await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: BrowserScreen(onDownload: (_) async {
+      home: Scaffold(body: BrowserScreen(onDownload: (_, _) async {
         downloaded = true;
       })),
     ));

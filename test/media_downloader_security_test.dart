@@ -133,6 +133,141 @@ void main() {
       expect(tempDir.listSync().isEmpty, isTrue);
     });
 
+    test(
+      'Browser download rejects an HTML GET response and deletes it',
+      () async {
+        const rejectionMessage =
+            'Bu medya kaynağı korumalı veya desteklenmiyor';
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (opts, handler) {
+              if (opts.method == 'HEAD') {
+                handler.resolve(
+                  Response(
+                    requestOptions: opts,
+                    statusCode: 200,
+                    headers: Headers.fromMap({
+                      'content-type': ['video/mp4'],
+                      'content-length': ['20480'],
+                    }),
+                  ),
+                );
+                return;
+              }
+              handler.resolve(
+                Response(
+                  requestOptions: opts,
+                  statusCode: 200,
+                  headers: Headers.fromMap({
+                    'content-type': ['text/html; charset=utf-8'],
+                  }),
+                  data: ResponseBody.fromBytes(
+                    List.filled(20480, 65),
+                    200,
+                    headers: {
+                      Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+                    },
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+
+        final downloader = MediaDownloader(
+          dioClient: dio,
+          directoryProvider: () async => tempDir,
+        );
+
+        await expectLater(
+          downloader.download(
+            ResolvedMedia(
+              url: Uri.parse('https://example.com/clip.mp4'),
+              fileName: 'clip.mp4',
+              minimumDownloadBytes: 10 * 1024,
+              invalidMediaMessage: rejectionMessage,
+            ),
+            publishToMediaStore: false,
+          ),
+          throwsA(
+            isA<MediaVerificationException>().having(
+              (error) => error.message,
+              'message',
+              rejectionMessage,
+            ),
+          ),
+        );
+        expect(tempDir.listSync(), isEmpty);
+      },
+    );
+
+    test(
+      'Browser download rejects a GET body smaller than 10 KB and deletes it',
+      () async {
+        const rejectionMessage =
+            'Bu medya kaynağı korumalı veya desteklenmiyor';
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (opts, handler) {
+              if (opts.method == 'HEAD') {
+                handler.resolve(
+                  Response(
+                    requestOptions: opts,
+                    statusCode: 200,
+                    headers: Headers.fromMap({
+                      'content-type': ['video/mp4'],
+                      'content-length': ['20480'],
+                    }),
+                  ),
+                );
+                return;
+              }
+              handler.resolve(
+                Response(
+                  requestOptions: opts,
+                  statusCode: 200,
+                  data: ResponseBody.fromBytes(
+                    List.filled(9 * 1024, 65),
+                    200,
+                    headers: {
+                      Headers.contentTypeHeader: ['video/mp4'],
+                    },
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+
+        final downloader = MediaDownloader(
+          dioClient: dio,
+          directoryProvider: () async => tempDir,
+        );
+
+        await expectLater(
+          downloader.download(
+            ResolvedMedia(
+              url: Uri.parse('https://example.com/clip.mp4'),
+              fileName: 'clip.mp4',
+              minimumDownloadBytes: 10 * 1024,
+              invalidMediaMessage: rejectionMessage,
+            ),
+            publishToMediaStore: false,
+          ),
+          throwsA(
+            isA<MediaVerificationException>().having(
+              (error) => error.message,
+              'message',
+              rejectionMessage,
+            ),
+          ),
+        );
+        expect(tempDir.listSync(), isEmpty);
+      },
+    );
+
     test('1. ve 2. Aşama Geçerli: Gerçek video dosyası (> 1 MB, video/mp4) başarıyla indirilir', () async {
       final dio = Dio();
       final targetFile = File(

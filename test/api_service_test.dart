@@ -29,6 +29,63 @@ void main() {
   });
 
   group('ApiService Tests', () {
+    test('direct m3u8 downloads are sent to backend analysis and do not fall back locally', () async {
+      final previous = ApiService.instance;
+      final requests = <RequestOptions>[];
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            requests.add(options);
+            handler.resolve(
+              Response(
+                requestOptions: options,
+                statusCode: 422,
+                data: {
+                  'status': 'error',
+                  'error': {'message': 'HLS backend failure'},
+                },
+              ),
+            );
+          },
+        ),
+      );
+      ApiService.setInstance(
+        ApiService(
+          settingsStore: const _SettingsStore(
+            BackendSettings(
+              baseUrl: 'https://configured.example',
+              apiKey: 'test-key',
+            ),
+          ),
+          dioClient: dio,
+        ),
+      );
+      addTearDown(() => ApiService.setInstance(previous));
+
+      await expectLater(
+        UnifiedDownloadEngine.instance.download(
+          rawUrl: 'https://cdn.example/video/playlist.m3u8?token=example',
+          type: 'video',
+          showSystemNotifications: false,
+          showDownloadInterstitial: false,
+        ),
+        throwsA(
+          isA<ApiException>().having(
+            (error) => error.message,
+            'message',
+            'HLS backend failure',
+          ),
+        ),
+      );
+      expect(requests, hasLength(1));
+      expect(requests.single.path, endsWith('/api/analyze'));
+      expect(
+        requests.single.data['url'],
+        'https://cdn.example/video/playlist.m3u8?token=example',
+      );
+    });
+
     test('Instagram download and preview surface backend errors without local fallback', () async {
       final previous = ApiService.instance;
       final requests = <RequestOptions>[];

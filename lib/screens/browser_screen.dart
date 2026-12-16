@@ -16,16 +16,17 @@ class BrowserScreen extends StatefulWidget {
     this.isActive = true,
   });
 
-  final Future<void> Function(String url) onDownload;
+  final Future<void> Function(String url, Map<String, String> headers)
+  onDownload;
   final String? searchQuery;
   final int searchId;
   final bool isActive;
 
   @override
-  State<BrowserScreen> createState() => _BrowserScreenState();
+  State<BrowserScreen> createState() => BrowserScreenState();
 }
 
-class _BrowserScreenState extends State<BrowserScreen> {
+class BrowserScreenState extends State<BrowserScreen> {
   final _address = TextEditingController();
   InAppWebViewController? _controller;
   String? _currentUrl;
@@ -42,7 +43,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (seen.has(video)) return;
     seen.add(video);
     const notify = () => {
-      window.flutter_inappwebview.callHandler('videoPlay', window.location.href);
+      window.flutter_inappwebview.callHandler('videoPlay', {
+        mediaUrl: video.currentSrc || video.src || '',
+        pageUrl: window.location.href
+      });
     };
     video.addEventListener('play', notify);
     if (!video.paused && !video.ended) notify();
@@ -124,6 +128,13 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _load(isHttpUrl(value) ? Uri.parse(value) : googleSearchUri(value));
   }
 
+  Future<bool> handleSystemBack() async {
+    final controller = _controller;
+    if (controller == null || !await controller.canGoBack()) return false;
+    await controller.goBack();
+    return true;
+  }
+
   void _pageChanged(String? url) {
     if (_currentUrl != url) {
       _navigationId++;
@@ -155,17 +166,33 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
-  Future<void> _videoPlayed(InAppWebViewController controller, List<dynamic> args) async {
-    if (!mounted || !widget.isActive || _promptShowing || args.length != 1 || args.first is! String) {
+  Future<void> _videoPlayed(
+    InAppWebViewController controller,
+    List<dynamic> args,
+  ) async {
+    if (!mounted || !widget.isActive || _promptShowing || args.length != 1) {
       return;
     }
-    final eventUrl = args.first as String;
-    if (!_mayOfferDownload(eventUrl)) return;
+    final event = args.first;
+    final pageUrl = event is Map
+        ? event['pageUrl']?.toString() ?? ''
+        : event is String
+        ? event
+        : '';
+    final rawMediaUrl = event is Map
+        ? event['mediaUrl']?.toString() ?? ''
+        : pageUrl;
+    final mediaUrl = isHttpUrl(rawMediaUrl) ? rawMediaUrl : pageUrl;
+    if (!_mayOfferDownload(pageUrl)) return;
     final navigationId = _navigationId;
     final current = await _readCurrentUrl(controller);
-    if (!mounted || !widget.isActive || _promptShowing ||
-        navigationId != _navigationId || current != eventUrl ||
-        _currentUrl != current || !_mayOfferDownload(current!)) {
+    if (!mounted ||
+        !widget.isActive ||
+        _promptShowing ||
+        navigationId != _navigationId ||
+        current != pageUrl ||
+        _currentUrl != current ||
+        !_mayOfferDownload(current!)) {
       return;
     }
 
@@ -206,16 +233,60 @@ class _BrowserScreenState extends State<BrowserScreen> {
         },
       );
       _promptRoute = null;
-      if (download == true && mounted && widget.isActive &&
+      if (download == true &&
+          mounted &&
+          widget.isActive &&
           navigationId == _navigationId &&
-          await _readCurrentUrl(controller) == eventUrl &&
-          mounted && widget.isActive && navigationId == _navigationId) {
-        await widget.onDownload(eventUrl);
+          await _readCurrentUrl(controller) == pageUrl &&
+          mounted &&
+          widget.isActive &&
+          navigationId == _navigationId) {
+        final headers = await _downloadHeaders(
+          controller: controller,
+          mediaUrl: mediaUrl,
+          pageUrl: pageUrl,
+        );
+        await widget.onDownload(mediaUrl, headers);
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Browser video download request failed: $error\n$stackTrace');
+      if (mounted && widget.isActive) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context).text('browser_load_error'),
+            ),
+          ),
+        );
       }
     } finally {
       _promptRoute = null;
       _promptShowing = false;
     }
+  }
+
+  Future<Map<String, String>> _downloadHeaders({
+    required InAppWebViewController controller,
+    required String mediaUrl,
+    required String pageUrl,
+  }) async {
+    final headers = <String, String>{'Referer': pageUrl};
+    final settings = await controller.getSettings();
+    final configuredUserAgent = settings?.userAgent?.trim() ?? '';
+    headers['User-Agent'] = configuredUserAgent.isNotEmpty
+        ? configuredUserAgent
+        : await InAppWebViewController.getDefaultUserAgent();
+
+    final cookies = await CookieManager.instance().getCookies(
+      url: WebUri(mediaUrl),
+      webViewController: controller,
+    );
+    if (cookies.isNotEmpty) {
+      headers['Cookie'] = cookies
+          .map((cookie) => '${cookie.name}=${cookie.value}')
+          .join('; ');
+    }
+    return headers;
   }
 
   @override

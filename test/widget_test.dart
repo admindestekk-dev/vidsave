@@ -299,6 +299,8 @@ void main() {
   testWidgets('back button returns to the İndir tab before leaving the app', (
     WidgetTester tester,
   ) async {
+    final browserPlatform = FakeBrowserPlatform();
+    InAppWebViewPlatform.instance = browserPlatform;
     // Capture Android's "pop the app" request instead of actually closing it.
     final navigatorCalls = <MethodCall>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -327,6 +329,30 @@ void main() {
 
     BottomNavigationBar navBar() =>
         tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar));
+
+    final browserTab = find.descendant(
+      of: find.byType(BottomNavigationBar),
+      matching: find.text('Tarayıcı'),
+    );
+    await tester.tap(browserTab);
+    await tester.pumpAndSettle();
+    browserPlatform.controller.canGoBackValue = true;
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(navBar().currentIndex, 0);
+    expect(browserPlatform.controller.goBackCalls, 1);
+    expect(
+      navigatorCalls.where((c) => c.method == 'SystemNavigator.pop'),
+      isEmpty,
+    );
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(navBar().currentIndex, 1);
+    expect(
+      navigatorCalls.where((c) => c.method == 'SystemNavigator.pop'),
+      isEmpty,
+    );
 
     final bulkTab = find.descendant(
       of: find.byType(BottomNavigationBar),

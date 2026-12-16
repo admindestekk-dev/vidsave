@@ -18,8 +18,9 @@ download flow when an HTML5 video starts playing. YouTube pages are excluded.
 The private vault remains accessible from the Downloads screen. Android allows
 HTTP pages for the browser; HTTP traffic is unencrypted, so prefer HTTPS.
 
-On Android, completed videos are also published to `Movies/VidSave` and audio
-to `Music/VidSave`, while the app retains its own download history and file.
+On Android, completed videos and audio are also published to
+`Download/VidSave/Video` and `Download/VidSave/Mp3`, while the app retains its
+own download history and file.
 Android 10+ uses MediaStore without requiring storage write permission. On
 Android 9 and earlier, public export requires storage permission; a background
 share cannot prompt for it, so grant it in the foreground first. If export

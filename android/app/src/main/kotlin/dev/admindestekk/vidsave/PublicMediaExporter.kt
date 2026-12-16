@@ -53,8 +53,8 @@ object PublicMediaExporter {
     }
 
     private fun directoryFor(mimeType: String): String = when {
-        mimeType.startsWith("video/") -> "${Environment.DIRECTORY_MOVIES}/VidSave"
-        mimeType.startsWith("audio/") -> "${Environment.DIRECTORY_MUSIC}/VidSave"
+        mimeType.startsWith("video/") -> "${Environment.DIRECTORY_DOWNLOADS}/VidSave/Video"
+        mimeType.startsWith("audio/") -> "${Environment.DIRECTORY_DOWNLOADS}/VidSave/Mp3"
         mimeType.startsWith("image/") -> "${Environment.DIRECTORY_DOWNLOADS}/VidSave/Photo"
         else -> "${Environment.DIRECTORY_DOWNLOADS}/VidSave"
     }

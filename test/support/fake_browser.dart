@@ -6,6 +6,11 @@ class FakeBrowserPlatform extends InAppWebViewPlatform {
   final controller = FakeBrowserController();
 
   @override
+  PlatformCookieManager createPlatformCookieManager(
+    PlatformCookieManagerCreationParams params,
+  ) => FakeBrowserCookieManager(params);
+
+  @override
   PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
     PlatformInAppWebViewWidgetCreationParams params,
   ) => view = FakeBrowserView(params, controller);
@@ -53,9 +58,24 @@ class FakeBrowserController extends PlatformInAppWebViewController {
   WebUri? url;
   String? script;
   JavaScriptHandlerCallback? onVideoPlay;
+  bool canGoBackValue = false;
+  int goBackCalls = 0;
 
   @override
   Future<WebUri?> getUrl() async => url;
+
+  @override
+  Future<InAppWebViewSettings?> getSettings() async =>
+      InAppWebViewSettings(userAgent: 'FakeBrowser/1.0');
+
+  @override
+  Future<bool> canGoBack() async => canGoBackValue;
+
+  @override
+  Future<void> goBack() async {
+    goBackCalls++;
+    canGoBackValue = false;
+  }
 
   @override
   Future<void> loadUrl({
@@ -84,4 +104,15 @@ class FakeBrowserController extends PlatformInAppWebViewController {
 
   @override
   void dispose({bool isKeepAlive = false}) {}
+}
+
+class FakeBrowserCookieManager extends PlatformCookieManager {
+  FakeBrowserCookieManager(super.params) : super.implementation();
+
+  @override
+  Future<List<Cookie>> getCookies({
+    required WebUri url,
+    PlatformInAppWebViewController? iosBelow11WebViewController,
+    PlatformInAppWebViewController? webViewController,
+  }) async => [Cookie(name: 'session', value: 'webview-token')];
 }

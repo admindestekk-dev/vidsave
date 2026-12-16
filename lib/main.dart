@@ -355,6 +355,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
   bool _browserTabInitialized = false;
   String? _browserSearch;
   int _browserSearchId = 0;
+  final _browserScreenKey = GlobalKey<BrowserScreenState>();
   late final MediaLibrary _library =
       widget.library ?? PhotoManagerMediaLibrary();
   late final BackendSettingsStore _backendSettingsStore =
@@ -511,6 +512,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
     String? url, {
     bool allowUrlInput = false,
     bool returnToSourceApp = false,
+    Map<String, String> downloadHeaders = const {},
   }) async {
     if (_isClipboardPromptShowing) return;
     _isClipboardPromptShowing = true;
@@ -528,6 +530,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
             selectedUrl: selectedUrl,
             kind: kind,
             returnToSourceApp: returnToSourceApp,
+            downloadHeaders: downloadHeaders,
           );
         },
       );
@@ -545,7 +548,12 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
     required String selectedUrl,
     required DownloadKind kind,
     required bool returnToSourceApp,
+    Map<String, String> downloadHeaders = const {},
   }) async {
+    final invalidMediaMessage = downloadHeaders.isNotEmpty
+        ? AppLocalizations.of(context)
+              .text('browser_media_protected_unsupported')
+        : null;
     var lastReportedProgress = -1;
     void finishOverlayDownload({required bool success, String? message}) {
       if (!returnToSourceApp || !Platform.isAndroid) return;
@@ -574,6 +582,9 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
         type: kind == DownloadKind.audio
             ? 'mp3'
             : (kind == DownloadKind.photo ? 'photo' : 'video'),
+        downloadHeaders: downloadHeaders,
+        minimumDownloadBytes: downloadHeaders.isNotEmpty ? 10 * 1024 : null,
+        invalidMediaMessage: invalidMediaMessage,
         onProgress: returnToSourceApp && Platform.isAndroid
             ? (received, total, progress, speed, status) {
                 final percent = ((progress ?? 0) * 100).floor().clamp(0, 100);
@@ -676,6 +687,10 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
   /// already there.
   Future<void> _handlePop(bool didPop, Object? result) async {
     if (didPop) return;
+    if (_selectedIndex == _browserIndex &&
+        await (_browserScreenKey.currentState?.handleSystemBack() ?? false)) {
+      return;
+    }
     if (_selectedIndex != _homeIndex) {
       _onDestinationSelected(_homeIndex);
       return;
@@ -686,7 +701,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: _selectedIndex == _homeIndex,
+      canPop: false,
       onPopInvokedWithResult: _handlePop,
       child: Stack(
         children: [
@@ -742,10 +757,12 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
         children: [
           _browserTabInitialized
               ? BrowserScreen(
+                  key: _browserScreenKey,
                   searchQuery: _browserSearch,
                   searchId: _browserSearchId,
                   isActive: _selectedIndex == _browserIndex,
-                  onDownload: _showClipboardPrompt,
+                  onDownload: (url, headers) =>
+                      _showClipboardPrompt(url, downloadHeaders: headers),
                 )
               : const SizedBox.shrink(),
           _DownloadPage(

@@ -475,6 +475,8 @@ class ApiService {
     required String downloadUrl,
     required String savePath,
     Map<String, String>? headers,
+    int? minimumBytes,
+    String? invalidResponseMessage,
     void Function(int received, int total)? onProgress,
     CancelToken? cancelToken,
   }) async {
@@ -508,8 +510,10 @@ class ApiService {
     final downloadClient = AppDio.createClient();
 
     try {
-      if (apiHeaders.isNotEmpty) {
-        await downloadClient.download(
+      if (apiHeaders.isNotEmpty ||
+          minimumBytes != null ||
+          invalidResponseMessage != null) {
+        final response = await downloadClient.download(
           effectiveUrl,
           savePath,
           options: Options(
@@ -520,6 +524,12 @@ class ApiService {
           deleteOnError: true,
           onReceiveProgress: onProgress,
           cancelToken: cancelToken,
+        );
+        await _validateDownloadedResponse(
+          targetFile,
+          contentType: response.headers.value('content-type'),
+          minimumBytes: minimumBytes,
+          message: invalidResponseMessage,
         );
         return targetFile;
       }
@@ -548,7 +558,7 @@ class ApiService {
           mobileHeaders['Accept-Encoding'] = 'identity';
           mobileHeaders['Connection'] = 'keep-alive';
 
-          await downloadClient.download(
+          final response = await downloadClient.download(
             effectiveUrl,
             savePath,
             options: Options(
@@ -564,9 +574,16 @@ class ApiService {
             onReceiveProgress: onProgress,
             cancelToken: cancelToken,
           );
+          await _validateDownloadedResponse(
+            targetFile,
+            contentType: response.headers.value('content-type'),
+            minimumBytes: minimumBytes,
+            message: invalidResponseMessage,
+          );
 
           return targetFile;
         } catch (retryErr) {
+          if (retryErr is ApiException) rethrow;
           debugPrint(
             'ApiService.downloadFile 403 tekrar denemesi de başarısız: $retryErr',
           );
@@ -589,7 +606,27 @@ class ApiService {
           targetFile.deleteSync();
         } catch (_) {}
       }
+      if (e is ApiException) rethrow;
       throw ApiException('İndirme tamamlanamadı: $e');
     }
+  }
+
+  Future<void> _validateDownloadedResponse(
+    File file, {
+    required String? contentType,
+    required int? minimumBytes,
+    required String? message,
+  }) async {
+    final normalizedContentType = contentType?.toLowerCase() ?? '';
+    final fileLength = await file.length();
+    if (!normalizedContentType.contains('text/html') &&
+        (minimumBytes == null || fileLength >= minimumBytes)) {
+      return;
+    }
+
+    await file.delete();
+    throw ApiException(
+      message ?? 'Bu medya kaynağı korumalı veya desteklenmiyor',
+    );
   }
 }
