@@ -1,0 +1,87 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+
+class FakeBrowserPlatform extends InAppWebViewPlatform {
+  late FakeBrowserView view;
+  final controller = FakeBrowserController();
+
+  @override
+  PlatformInAppWebViewWidget createPlatformInAppWebViewWidget(
+    PlatformInAppWebViewWidgetCreationParams params,
+  ) => view = FakeBrowserView(params, controller);
+}
+
+class FakeBrowserView extends PlatformInAppWebViewWidget {
+  FakeBrowserView(super.params, this.controller) : super.implementation();
+
+  final FakeBrowserController controller;
+  bool created = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!created) {
+      created = true;
+      controller.url ??= params.initialUrlRequest?.url;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        params.onWebViewCreated?.call(controllerFromPlatform(controller));
+      });
+    }
+    return const SizedBox.expand();
+  }
+
+  void open(String url) {
+    controller.url = WebUri(url);
+    final wrapped = controllerFromPlatform(controller);
+    params.onLoadStart?.call(wrapped, controller.url);
+    params.onLoadStop?.call(wrapped, controller.url);
+  }
+
+  @override
+  T controllerFromPlatform<T>(PlatformInAppWebViewController controller) =>
+      params.controllerFromPlatform!(controller) as T;
+
+  @override
+  void dispose() {}
+}
+
+class FakeBrowserController extends PlatformInAppWebViewController {
+  FakeBrowserController()
+    : super.implementation(
+        const PlatformInAppWebViewControllerCreationParams(id: 1),
+      );
+
+  WebUri? url;
+  String? script;
+  JavaScriptHandlerCallback? onVideoPlay;
+
+  @override
+  Future<WebUri?> getUrl() async => url;
+
+  @override
+  Future<void> loadUrl({
+    required URLRequest urlRequest,
+    Uri? iosAllowingReadAccessTo,
+    WebUri? allowingReadAccessTo,
+  }) async {
+    url = urlRequest.url;
+  }
+
+  @override
+  Future<dynamic> evaluateJavascript({
+    required String source,
+    ContentWorld? contentWorld,
+  }) async {
+    script = source;
+  }
+
+  @override
+  void addJavaScriptHandler({
+    required String handlerName,
+    required JavaScriptHandlerCallback callback,
+  }) {
+    if (handlerName == 'videoPlay') onVideoPlay = callback;
+  }
+
+  @override
+  void dispose({bool isKeepAlive = false}) {}
+}

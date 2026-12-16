@@ -111,7 +111,12 @@ class AppLocalizations {
       'err_format': 'Medya formatı ayrıştırılamadı.',
       // Yeni kritik metinler
       'quick_download_title': 'Hızlı İndirme Paneli',
-      'quick_download_hint': 'Video veya MP3 bağlantısı yapıştırın…',
+      'quick_download_hint': 'Bağlantı yapıştırın veya arama yazın…',
+      'browser_address_hint': 'Adres veya arama',
+      'browser_download_question': 'Bu videoyu indirmek istiyor musunuz?',
+      'browser_download_yes': 'İndir',
+      'browser_download_no': 'Hayır',
+      'browser_load_error': 'Sayfa yüklenemedi',
       'quick_download_empty_url':
           'Lütfen geçerli bir video veya ses bağlantısı yapıştırın.',
       'quick_download_fetching_info': 'Medya bilgileri alınıyor…',
@@ -244,7 +249,12 @@ class AppLocalizations {
       'err_format': 'Media format could not be parsed.',
       // New critical strings
       'quick_download_title': 'Quick Download Panel',
-      'quick_download_hint': 'Paste video or MP3 link…',
+      'quick_download_hint': 'Paste a link or enter a search…',
+      'browser_address_hint': 'Address or search',
+      'browser_download_question': 'Would you like to download this video?',
+      'browser_download_yes': 'Download',
+      'browser_download_no': 'No',
+      'browser_load_error': 'Could not load the page',
       'quick_download_empty_url': 'Please paste a valid video or audio link.',
       'quick_download_fetching_info': 'Fetching media info…',
       'quick_download_downloading_video': 'Downloading video…',

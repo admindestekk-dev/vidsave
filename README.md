@@ -13,6 +13,11 @@ To download from an external browser, copy the media page link and open or
 return to VidSave. The app presents video and audio download options for the
 copied link.
 
+The Browser tab opens web addresses or Google searches, and offers the existing
+download flow when an HTML5 video starts playing. YouTube pages are excluded.
+The private vault remains accessible from the Downloads screen. Android allows
+HTTP pages for the browser; HTTP traffic is unencrypted, so prefer HTTPS.
+
 On Android, completed videos are also published to `Movies/VidSave` and audio
 to `Music/VidSave`, while the app retains its own download history and file.
 Android 10+ uses MediaStore without requiring storage write permission. On
@@ -46,9 +51,8 @@ Gallery access to other apps' videos and audio is requested separately.
 3. Use an address reachable from the device:
    - Android emulator: `http://10.0.2.2:8787`
    - Physical phone: `http://<computer-LAN-IP>:8787` while both are on the same
-     network (debug build only)
-   - Production: use an HTTPS hostname/reverse proxy. Android release builds
-     intentionally reject cleartext HTTP.
+     network
+   - Production: use an HTTPS hostname/reverse proxy to protect traffic.
 
 Set `VIDSAVE_MAX_DOWNLOAD_BYTES` on the backend to change the default maximum
 stream size (4 GiB). A key stored on a user's device is not secret from that

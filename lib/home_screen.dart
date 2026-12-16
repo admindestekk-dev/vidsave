@@ -15,6 +15,7 @@ import 'widgets/pro_server_reward_card.dart';
 import 'app_localizations.dart';
 import 'l10n/l10n_extension.dart';
 import 'youtube_restriction.dart' as youtube_restriction;
+import 'browser_input.dart';
 
 /// Standart HomeScreen arayüzü
 class HomeScreen extends StatefulWidget {
@@ -85,6 +86,7 @@ class QuickDownloadWindow extends StatefulWidget {
     this.onDownloadStarted,
     this.onDownloadCompleted,
     this.onPreviewResolved,
+    this.onSearch,
   });
 
   final String? initialUrl;
@@ -93,6 +95,7 @@ class QuickDownloadWindow extends StatefulWidget {
   final void Function(File file, String type)? onDownloadCompleted;
   final void Function(String? title, String? thumbnail, int? duration)?
   onPreviewResolved;
+  final ValueChanged<String>? onSearch;
 
   @override
   State<QuickDownloadWindow> createState() => _QuickDownloadWindowState();
@@ -162,6 +165,19 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
       setState(() {
         _errorMessage = context.tr('quick_download_empty_url');
       });
+      return;
+    }
+
+    if (!isHttpUrl(rawUrl)) {
+      if (startsWithHttpScheme(rawUrl) || widget.onSearch == null) {
+        setState(() {
+          _errorMessage = context.tr('quick_download_empty_url');
+        });
+      } else {
+        _focusNode.unfocus();
+        setState(() => _errorMessage = null);
+        widget.onSearch!(rawUrl);
+      }
       return;
     }
 

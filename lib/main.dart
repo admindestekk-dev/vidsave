@@ -29,7 +29,7 @@ import 'storage_service.dart';
 import 'theme_service.dart';
 import 'locale_service.dart';
 import 'video_player_screen.dart';
-import 'screens/private_vault_screen.dart';
+import 'screens/browser_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'remote_config_service.dart';
 import 'home_screen.dart';
@@ -352,7 +352,9 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
   int _selectedIndex = 1;
   bool _isCheckingClipboard = false;
   bool _isClipboardPromptShowing = false;
-  bool _vaultTabInitialized = false;
+  bool _browserTabInitialized = false;
+  String? _browserSearch;
+  int _browserSearchId = 0;
   late final MediaLibrary _library =
       widget.library ?? PhotoManagerMediaLibrary();
   late final BackendSettingsStore _backendSettingsStore =
@@ -647,12 +649,21 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
 
   void _onDestinationSelected(int index) {
     setState(() {
-      if (index == _vaultIndex) _vaultTabInitialized = true;
+      if (index == _browserIndex) _browserTabInitialized = true;
       _selectedIndex = index;
     });
   }
 
-  static const int _vaultIndex = 0;
+  void _searchInBrowser(String query) {
+    setState(() {
+      _browserSearch = query;
+      _browserSearchId++;
+      _browserTabInitialized = true;
+      _selectedIndex = _browserIndex;
+    });
+  }
+
+  static const int _browserIndex = 0;
 
   /// The tab the app starts on; the back button returns here before exiting.
   static const int _homeIndex = 1;
@@ -729,12 +740,18 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
       body: IndexedStack(
         index: _selectedIndex,
         children: [
-          _vaultTabInitialized
-              ? const PrivateVaultScreen()
+          _browserTabInitialized
+              ? BrowserScreen(
+                  searchQuery: _browserSearch,
+                  searchId: _browserSearchId,
+                  isActive: _selectedIndex == _browserIndex,
+                  onDownload: _showClipboardPrompt,
+                )
               : const SizedBox.shrink(),
           _DownloadPage(
             resolver: _mediaResolver,
             downloader: _mediaDownloader,
+            onSearch: _searchInBrowser,
             musicPlayerFactory: widget.musicPlayerFactory,
             videoPlayerControllerFactory: widget.videoPlayerControllerFactory,
           ),
@@ -753,7 +770,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (AdmobService.enableAds && _selectedIndex != _vaultIndex)
+          if (AdmobService.enableAds && _selectedIndex != _browserIndex)
             const AdmobBannerWidget(
               margin: EdgeInsets.only(top: 4, bottom: 12),
             ),
@@ -761,9 +778,8 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
             builder: (context, constraints) {
               final items = [
                 BottomNavigationBarItem(
-                  icon: const Icon(Icons.lock_outline_rounded),
-                  activeIcon: const Icon(Icons.lock_rounded),
-                  label: l10n.text('private_vault'),
+                  icon: const Icon(Icons.public),
+                  label: l10n.text('nav_browser'),
                 ),
                 BottomNavigationBarItem(
                   icon: const Icon(Icons.download_outlined),
@@ -829,12 +845,14 @@ class _DownloadPage extends StatefulWidget {
   const _DownloadPage({
     required this.resolver,
     required this.downloader,
+    required this.onSearch,
     this.musicPlayerFactory,
     this.videoPlayerControllerFactory,
   });
 
   final MediaResolver resolver;
   final MediaDownloader downloader;
+  final ValueChanged<String> onSearch;
   final AudioPlayerFactory? musicPlayerFactory;
   final VideoPlayerControllerFactory? videoPlayerControllerFactory;
 
@@ -1021,7 +1039,7 @@ class _DownloadPageState extends State<_DownloadPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const QuickDownloadWindow(),
+            QuickDownloadWindow(onSearch: widget.onSearch),
             // Aktif olarak devam eden indirmeler varsa doğrudan Ana Ekranda canlı göster
             ValueListenableBuilder<List<ActiveDownloadTask>>(
               valueListenable: DownloadManager.instance.activeTasksNotifier,

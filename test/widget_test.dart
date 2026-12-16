@@ -15,6 +15,7 @@ import 'package:vid_downloader_app/media_library.dart';
 import 'package:vid_downloader_app/backend_settings.dart';
 import 'package:vid_downloader_app/clipboard_auto_download_service.dart';
 import 'package:vid_downloader_app/download_format_sheet.dart';
+import 'package:vid_downloader_app/downloads_screen.dart';
 import 'package:vid_downloader_app/home_screen.dart';
 import 'package:vid_downloader_app/main.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
@@ -27,6 +28,8 @@ import 'package:vid_downloader_app/welcome_screen.dart';
 import 'package:vid_downloader_app/app_localizations.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'support/fake_browser.dart';
 
 void main() {
   setUp(() {
@@ -75,6 +78,33 @@ void main() {
       expect(image, findsOneWidget);
       expect(find.descendant(of: logo, matching: find.text(letters)), findsNothing);
     }
+  });
+
+  testWidgets('quick download searches in browser tab', (tester) async {
+    final platform = FakeBrowserPlatform();
+    InAppWebViewPlatform.instance = platform;
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: VidSaveHomePage(
+          library: _TestMediaLibrary(),
+          backendSettingsStore: _EmptyBackendSettingsStore(),
+        ),
+      ),
+    );
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(QuickDownloadWindow),
+        matching: find.byType(TextField),
+      ),
+      'sanatçı & şarkı',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar)).currentIndex,
+      0,
+    );
+    expect(platform.controller.url!.queryParameters['q'], 'sanatçı & şarkı');
   });
 
   testWidgets('standalone platform logos still use their images', (tester) async {
@@ -139,7 +169,7 @@ void main() {
     );
   });
 
-  testWidgets('navigation order and vault label fit on a narrow phone', (tester) async {
+  testWidgets('navigation order and browser label fit on a narrow phone', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: VidSaveHomePage(
@@ -169,13 +199,13 @@ void main() {
     final bar = tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar));
     expect(
       bar.items.map((item) => item.label).toList(),
-      ['Gizli Kasa', 'İndir', 'Toplu İndirme', 'Ayarlar'],
+      ['Tarayıcı', 'İndir', 'Toplu İndirme', 'Ayarlar'],
     );
-    final vaultLabel = find.descendant(
+    final browserLabel = find.descendant(
       of: find.byType(BottomNavigationBar),
-      matching: find.text('Gizli Kasa'),
+      matching: find.text('Tarayıcı'),
     );
-    final paragraph = tester.renderObject<RenderParagraph>(vaultLabel);
+    final paragraph = tester.renderObject<RenderParagraph>(browserLabel);
     expect(paragraph.getMaxIntrinsicWidth(double.infinity), lessThanOrEqualTo(paragraph.size.width));
   });
 
@@ -240,7 +270,7 @@ void main() {
     expect(find.byType(DownloadFormatBottomSheet), findsOneWidget);
   });
 
-  testWidgets('vault bottom-bar item opens the private vault', (tester) async {
+  testWidgets('downloads screen opens the private vault', (tester) async {
     const secureStorageChannel = MethodChannel(
       'plugins.it_nomads.com/flutter_secure_storage',
     );
@@ -256,21 +286,12 @@ void main() {
     );
 
     await tester.pumpWidget(
-      const MaterialApp(
-        home: VidSaveHomePage(
-          library: _TestMediaLibrary(),
-          backendSettingsStore: _EmptyBackendSettingsStore(),
-        ),
-      ),
+      const MaterialApp(home: DownloadsScreen()),
     );
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.descendant(
-        of: find.byType(BottomNavigationBar),
-        matching: find.text('Gizli Kasa'),
-      ),
-    );
+    await tester.tap(find.byTooltip('Gizli Kasa'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.byType(PrivateVaultScreen), findsOneWidget);
   });
@@ -346,9 +367,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final vaultButton = find.descendant(
+    final browserButton = find.descendant(
       of: find.byType(BottomNavigationBar),
-      matching: find.text('Gizli Kasa'),
+      matching: find.text('Tarayıcı'),
     );
     final bulkTab = find.descendant(
       of: find.byType(BottomNavigationBar),
@@ -363,7 +384,7 @@ void main() {
       matching: find.text('İndir'),
     );
 
-    expect(vaultButton, findsOneWidget);
+    expect(browserButton, findsOneWidget);
 
     await tester.tap(bulkTab);
     await tester.pumpAndSettle();

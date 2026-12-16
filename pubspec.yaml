@@ -49,6 +49,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   webview_flutter: ^4.14.1
+  flutter_inappwebview: ^6.1.5
   font_awesome_flutter: ^11.0.0
   confetti: ^0.8.0
   google_sign_in: ^7.2.0
