@@ -106,6 +106,31 @@ void main() {
       }
     });
 
+    test(
+      'Platform shortcut labels are localized in every selectable language',
+      () {
+        const expectedInstagramLabels = {
+          'tr': 'Instagram Video İndir',
+          'en': 'Download Instagram Video',
+          'es': 'Descargar video de Instagram',
+          'de': 'Instagram-Video herunterladen',
+          'fr': 'Télécharger la vidéo Instagram',
+          'ru': 'Скачать видео Instagram',
+          'ar': 'تنزيل فيديو Instagram',
+          'zh': '下载 Instagram 视频',
+        };
+
+        for (final entry in expectedInstagramLabels.entries) {
+          expect(
+            AppLocalizations(Locale(entry.key)).text(
+              'platform_instagram_label',
+            ),
+            entry.value,
+          );
+        }
+      },
+    );
+
     test('Unknown world language (e.g. Swahili sw) falls back gracefully to English', () {
       final l10n = AppLocalizations(const Locale('sw'));
       expect(l10n.text('nav_videos'), 'Videos');

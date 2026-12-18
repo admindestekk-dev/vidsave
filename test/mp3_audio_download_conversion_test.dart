@@ -8,8 +8,12 @@ import 'package:vid_downloader_app/services/unified_download_engine.dart';
 import 'package:vid_downloader_app/universal_scraper.dart';
 
 class _FakeVideoResolver implements MediaResolver {
-  _FakeVideoResolver(this.resolvedFile);
+  _FakeVideoResolver(
+    this.resolvedFile, {
+    this.fileName = 'tiktok_sample_video.mp4',
+  });
   final File resolvedFile;
+  final String fileName;
 
   @override
   Future<MediaPreview> preview(Uri source, DownloadKind kind) async {
@@ -27,7 +31,7 @@ class _FakeVideoResolver implements MediaResolver {
   }) async {
     return ResolvedMedia(
       url: Uri.parse('https://example.com/tiktok_video.mp4'),
-      fileName: 'tiktok_sample_video.mp4',
+      fileName: fileName,
     );
   }
 
@@ -38,6 +42,7 @@ class _FakeVideoResolver implements MediaResolver {
 class _FakeVideoDownloader extends MediaDownloader {
   _FakeVideoDownloader(this.fakeDownloadedFile);
   final File fakeDownloadedFile;
+  int downloadCount = 0;
 
   @override
   Future<File> download(
@@ -46,6 +51,7 @@ class _FakeVideoDownloader extends MediaDownloader {
     Duration timeout = const Duration(minutes: 30),
     bool publishToMediaStore = true,
   }) async {
+    downloadCount++;
     return fakeDownloadedFile;
   }
 }
@@ -154,6 +160,30 @@ void main() {
       // Final file MUST end with .mp3
       expect(finalFile.path.toLowerCase().endsWith('.mp3'), isTrue);
       expect(await finalFile.exists(), isTrue);
+    });
+
+    test('video download does not publish an audio stream as MP3', () async {
+      final mp3File = File('${tempDir.path}/downloaded_audio.mp3');
+      await mp3File.writeAsBytes([0x49, 0x44, 0x33]);
+
+      final fakeResolver = _FakeVideoResolver(
+        mp3File,
+        fileName: 'tiktok_sample_audio.mp3',
+      );
+      final fakeDownloader = _FakeVideoDownloader(mp3File);
+
+      await expectLater(
+        UnifiedDownloadEngine.instance.download(
+          rawUrl: 'https://www.tiktok.com/@user/video/123456789',
+          type: 'video',
+          fallbackResolver: fakeResolver,
+          fallbackDownloader: fakeDownloader,
+          showSystemNotifications: false,
+          showDownloadInterstitial: false,
+        ),
+        throwsA(isA<MediaResolverException>()),
+      );
+      expect(fakeDownloader.downloadCount, 0);
     });
   });
 }

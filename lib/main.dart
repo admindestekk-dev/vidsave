@@ -894,8 +894,8 @@ class _DownloadPageState extends State<_DownloadPage> {
   void initState() {
     super.initState();
     for (final platform in kDownloadPlatforms) {
-      _tileUrlControllers[platform.label] = TextEditingController();
-      _tileFocusNodes[platform.label] = FocusNode();
+      _tileUrlControllers[platform.id] = TextEditingController();
+      _tileFocusNodes[platform.id] = FocusNode();
     }
   }
 
@@ -911,20 +911,21 @@ class _DownloadPageState extends State<_DownloadPage> {
   }
 
   _TileDownloadState _stateOf(DownloadPlatform platform) =>
-      _tileState.putIfAbsent(platform.label, _TileDownloadState.new);
+      _tileState.putIfAbsent(platform.id, _TileDownloadState.new);
 
   /// Downloads whatever URL was typed into [platform]'s own field.
   ///
   /// The tile's kind (video/MP3) is taken from [DownloadPlatform.isAudio], so a
   /// square never depends on the Video/Ses selector above.
   Future<void> _downloadFromTile(DownloadPlatform platform) async {
-    final controller = _tileUrlControllers[platform.label];
+    final controller = _tileUrlControllers[platform.id];
     final rawText = controller?.text.trim() ?? '';
     if (rawText.isEmpty) {
       setState(() {
-        _stateOf(platform).status = 'Bağlantı girin';
+        _stateOf(platform).status = AppLocalizations.of(context)
+            .text('input_enter_link');
       });
-      _tileFocusNodes[platform.label]?.requestFocus();
+      _tileFocusNodes[platform.id]?.requestFocus();
       return;
     }
 
@@ -940,17 +941,17 @@ class _DownloadPageState extends State<_DownloadPage> {
     // Platform doğrulama kontrolü: Her platform yalnızca kendi linkini indirebilir
     if (looksLikeUrl && !platform.matchesUrl(text)) {
       setState(() {
-        _stateOf(platform).status =
-            '${platform.label} sadece kendi bağlantılarını destekler!';
+        _stateOf(platform).status = AppLocalizations.of(context)
+            .text('platform_mismatch');
       });
-      _tileFocusNodes[platform.label]?.requestFocus();
+      _tileFocusNodes[platform.id]?.requestFocus();
       return;
     }
 
     final source = looksLikeUrl ? parsed : Uri(path: text);
     final kind = platform.isAudio ? DownloadKind.audio : DownloadKind.video;
 
-    _tileFocusNodes[platform.label]?.unfocus();
+    _tileFocusNodes[platform.id]?.unfocus();
 
     if (!mounted) return;
     await _executeDownloadFromTile(
@@ -965,14 +966,16 @@ class _DownloadPageState extends State<_DownloadPage> {
     required Uri source,
     required DownloadKind kind,
   }) async {
+    final l10n = AppLocalizations.of(context);
     setState(() {
       _stateOf(platform)
         ..busy = true
         ..progress = null
-        ..status = 'Çözülüyor…';
+        ..status = l10n.text('status_resolving');
     });
 
-    final notifTitle = '${platform.label} İndirme';
+    final notifTitle =
+        '${platform.localizedLabel(context)} ${l10n.text('nav_download')}';
 
     try {
       final file = await UnifiedDownloadEngine.instance.download(
@@ -997,7 +1000,7 @@ class _DownloadPageState extends State<_DownloadPage> {
         _stateOf(platform)
           ..busy = false
           ..progress = null
-          ..status = 'İndirildi: $fileName';
+          ..status = '${l10n.text('status_downloaded')}$fileName';
       });
     } catch (error, stack) {
       debugPrint('Tile download error: $error\n$stack');
@@ -1036,12 +1039,13 @@ class _DownloadPageState extends State<_DownloadPage> {
   /// second time clears the selection.
   void _selectPlatform(DownloadPlatform platform) {
     _openPlatformModal(platform);
-    final isSamePlatform = _selectedPlatform?.label == platform.label;
+    final isSamePlatform = _selectedPlatform?.id == platform.id;
+    final l10n = AppLocalizations.of(context);
     setState(() {
       _selectedPlatform = isSamePlatform ? null : platform;
       _message = isSamePlatform
-          ? 'Platform seçimi kaldırıldı.'
-          : '${platform.label} seçildi · ${platform.hint} bağlantısını yapıştırın veya arayın';
+          ? l10n.text('section_tap_hint')
+          : '${platform.localizedLabel(context)} · ${l10n.text('section_tap_hint')}';
       _messageIsError = false;
     });
   }
@@ -2292,9 +2296,9 @@ class _PlatformGrid extends StatelessWidget {
       ),
       itemBuilder: (context, index) {
         final platform = kDownloadPlatforms[index];
-        final tileState = states[platform.label];
+        final tileState = states[platform.id];
         return _PlatformTile(
-          key: ValueKey('platform_tile_${platform.label}'),
+          key: ValueKey('platform_tile_${platform.id}'),
           platform: platform,
           enabled: enabled,
           selected: platform == selected,
@@ -2428,7 +2432,8 @@ class _PlatformSearchDownloadModalState
     final rawText = _controller.text.trim();
     if (rawText.isEmpty) {
       setState(() {
-        _statusMessage = 'Arama yapmak veya indirmek için bir şey yazın.';
+        _statusMessage = AppLocalizations.of(context)
+            .text('quick_download_empty_url');
         _statusIsError = true;
       });
       return;
@@ -2446,13 +2451,14 @@ class _PlatformSearchDownloadModalState
     }
 
     _focusNode.unfocus();
+    final l10n = AppLocalizations.of(context);
     setState(() {
       _searching = true;
       _statusMessage = isUrl
-          ? 'Bağlantı inceleniyor…'
+          ? l10n.text('quick_download_fetching_info')
           : (widget.platform.isAudio
-                ? 'Şarkılar aranıyor…'
-                : 'İçerik ve çözünürlük seçenekleri aranıyor…');
+                ? l10n.text('input_music_search')
+                : l10n.text('quick_download_fetching_info'));
       _statusIsError = false;
       _preview = null;
       _searchResults = [];
@@ -2462,8 +2468,7 @@ class _PlatformSearchDownloadModalState
     if (isUrl && !widget.platform.matchesUrl(text)) {
       setState(() {
         _searching = false;
-        _statusMessage =
-            'Bu bağlantı ${widget.platform.label} platformuna ait değil! Lütfen ${widget.platform.hint} bağlantısı yapıştırın.';
+        _statusMessage = l10n.text('platform_mismatch');
         _statusIsError = true;
       });
       return;
@@ -2652,8 +2657,7 @@ class _PlatformSearchDownloadModalState
     // Platform doğrulama kontrolü: Her platform yalnızca kendi linkini indirebilir
     if (isUrl && !widget.platform.matchesUrl(text)) {
       setState(() {
-        _statusMessage =
-            'Bu bağlantı ${widget.platform.label} platformuna ait değil! Lütfen ${widget.platform.hint} bağlantısı yapıştırın.';
+        _statusMessage = AppLocalizations.of(context).text('platform_mismatch');
         _statusIsError = true;
       });
       return;
@@ -2697,7 +2701,7 @@ class _PlatformSearchDownloadModalState
 
     final modalDisplayTitle = _preview?.title.trim().isNotEmpty == true
         ? _preview!.title.trim()
-        : '${widget.platform.label} (${quality.label})';
+        : '${widget.platform.localizedLabel(context)} (${quality.label})';
 
     try {
       final height = quality.height > 0 ? quality.height : null;
@@ -2766,6 +2770,7 @@ class _PlatformSearchDownloadModalState
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     final colors = widget.platform.gradient;
     final primaryColor = colors.last;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
@@ -2804,7 +2809,7 @@ class _PlatformSearchDownloadModalState
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        widget.platform.label,
+                        widget.platform.localizedLabel(context),
                         style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w800,
@@ -2813,8 +2818,8 @@ class _PlatformSearchDownloadModalState
                       ),
                       Text(
                         widget.platform.isAudio
-                            ? 'Şarkı arayın veya video linki yapıştırın (MP3 dönüştürülür)'
-                            : '${widget.platform.hint} linki yapıştırın veya arayın',
+                            ? l10n.text('input_music_search')
+                            : l10n.text('input_search_or_paste'),
                         style: const TextStyle(
                           fontSize: 12,
                           color: Color(0xFF87949D),
@@ -2847,10 +2852,10 @@ class _PlatformSearchDownloadModalState
                   _searching || _downloading ? null : _handleSearch(),
               decoration: InputDecoration(
                 labelText: widget.platform.isAudio
-                    ? 'Müzik ara veya Video linki yapıştırın (TikTok, IG vb.)'
-                    : 'Video ara veya bağlantı yapıştırın',
+                    ? l10n.text('input_music_search')
+                    : l10n.text('input_search_or_paste'),
                 hintText: widget.platform.isAudio
-                    ? 'Şarkı adı veya video linki yapıştırın'
+                    ? l10n.text('input_enter_link')
                     : widget.platform.hint,
                 prefixIcon: Icon(Icons.search_rounded, color: primaryColor),
                 suffixIcon: Row(

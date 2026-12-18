@@ -198,10 +198,16 @@ void main() {
       expect(find.text('MP3 İndir'), findsOneWidget);
 
       // 8 Platform karesi ve butonları kontrolü
+      final l10n = AppLocalizations.of(
+        tester.element(find.byType(QuickDownloadWindow)),
+      );
       for (final p in kDownloadPlatforms) {
-        expect(find.text(p.label), findsOneWidget);
+        expect(find.text(l10n.text(p.labelKey)), findsOneWidget);
       }
-      expect(find.text('İNDİR'), findsNWidgets(kDownloadPlatforms.length));
+      expect(
+        find.text(l10n.text('btn_download')),
+        findsNWidgets(kDownloadPlatforms.length),
+      );
       debugPrint('  [BAŞARILI] Ana Ekran, Hızlı İndirme Paneli ve ${kDownloadPlatforms.length} adet Platform Butonu doğrulandı.');
     });
 
@@ -285,7 +291,13 @@ void main() {
       await _ensureHomePage(tester, resolver: resolver, downloader: downloader);
 
       // 5.1. Facebook Platform Kartına Tıkla ve Modal Aç
-      final fbTile = find.text('FB VİDEO İNDİR');
+      final l10n = AppLocalizations.of(
+        tester.element(find.byType(QuickDownloadWindow)),
+      );
+      final facebook = kDownloadPlatforms.firstWhere(
+        (platform) => platform.id == 'facebook',
+      );
+      final fbTile = find.text(l10n.text(facebook.labelKey));
       expect(fbTile, findsOneWidget);
       await tester.tap(fbTile);
       await tester.pumpAndSettle(const Duration(seconds: 1));

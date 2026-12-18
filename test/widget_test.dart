@@ -58,14 +58,26 @@ void main() {
       1,
     );
     // Platform kareleri ve altlarındaki İNDİR butonları
-    expect(find.text('İNDİR'), findsNWidgets(kDownloadPlatforms.length));
+    final l10n = AppLocalizations.of(
+      tester.element(find.byType(QuickDownloadWindow)),
+    );
+    expect(
+      find.text(l10n.text('btn_download')),
+      findsNWidgets(kDownloadPlatforms.length),
+    );
+    final tiktok = kDownloadPlatforms.firstWhere(
+      (platform) => platform.id == 'tiktok',
+    );
+    final instagram = kDownloadPlatforms.firstWhere(
+      (platform) => platform.id == 'instagram',
+    );
 
     final tiktokTile = find.ancestor(
-      of: find.text('TT VİDEO İNDİR'),
+      of: find.text(l10n.text(tiktok.labelKey)),
       matching: find.byType(PlatformButton),
     );
     final instagramTile = find.ancestor(
-      of: find.text('İG VİDEO İNDİR'),
+      of: find.text(l10n.text(instagram.labelKey)),
       matching: find.byType(PlatformButton),
     );
     expect(find.descendant(of: tiktokTile, matching: find.byType(PlatformLogo)), findsOneWidget);
@@ -109,10 +121,10 @@ void main() {
 
   testWidgets('standalone platform logos still use their images', (tester) async {
     final instagram = kDownloadPlatforms.firstWhere(
-      (platform) => platform.label == 'İG VİDEO İNDİR',
+      (platform) => platform.id == 'instagram',
     );
     final tiktok = kDownloadPlatforms.firstWhere(
-      (platform) => platform.label == 'TT VİDEO İNDİR',
+      (platform) => platform.id == 'tiktok',
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -392,6 +404,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final l10n = AppLocalizations.of(
+      tester.element(find.byType(QuickDownloadWindow)),
+    );
 
     final browserButton = find.descendant(
       of: find.byType(BottomNavigationBar),
@@ -418,7 +433,10 @@ void main() {
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('İNDİR'), findsNWidgets(kDownloadPlatforms.length));
+    expect(
+      find.text(l10n.text('btn_download')),
+      findsNWidgets(kDownloadPlatforms.length),
+    );
 
     await tester.tap(moreTab);
     await tester.pumpAndSettle();
@@ -427,7 +445,10 @@ void main() {
 
     await tester.tap(downloadTab);
     await tester.pumpAndSettle();
-    expect(find.text('İNDİR'), findsNWidgets(kDownloadPlatforms.length));
+    expect(
+      find.text(l10n.text('btn_download')),
+      findsNWidgets(kDownloadPlatforms.length),
+    );
     expect(find.widgetWithText(TextButton, 'Tarayıcı'), findsNothing);
     expect(find.widgetWithText(TextButton, 'Toplu İndir'), findsNothing);
   });

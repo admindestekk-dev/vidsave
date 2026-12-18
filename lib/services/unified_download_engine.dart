@@ -30,6 +30,18 @@ class UnifiedDownloadEngine {
   UnifiedDownloadEngine._();
   static final UnifiedDownloadEngine instance = UnifiedDownloadEngine._();
 
+  static const _audioExtensions = {
+    'mp3',
+    'm4a',
+    'aac',
+    'opus',
+    'ogg',
+    'wav',
+    'flac',
+    'weba',
+    'webma',
+  };
+
   /// Verilen URL için önizleme veya kalite seçeneklerini çözer.
   ///
   /// Önce Render Pro ApiService üzerinden analiz dener.
@@ -494,6 +506,21 @@ class UnifiedDownloadEngine {
         minimumDownloadBytes: minimumDownloadBytes,
         invalidMediaMessage: invalidMediaMessage,
       );
+
+      final resolvedExtension = media.fileName
+          .split(RegExp(r'[\\/]'))
+          .last
+          .split('.')
+          .last
+          .toLowerCase();
+      if (!isAudio &&
+          !isPhoto &&
+          (_audioExtensions.contains(resolvedExtension) ||
+              (media.mimeType?.toLowerCase().startsWith('audio/') ?? false))) {
+        throw const MediaResolverException(
+          'Video yerine ses akışı bulundu. Lütfen video bağlantısını kontrol edip tekrar deneyin.',
+        );
+      }
 
       final displayTitle = media.fileName.trim().isNotEmpty
           ? media.fileName.trim()

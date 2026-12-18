@@ -5,8 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:vid_downloader_app/app_localizations.dart';
 import 'package:vid_downloader_app/admob_service.dart';
 import 'package:vid_downloader_app/backend_settings.dart';
+import 'package:vid_downloader_app/download_platforms.dart';
 import 'package:vid_downloader_app/main.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
 import 'package:vid_downloader_app/media_library.dart';
@@ -150,18 +152,28 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Tap on Facebook square tile (FB VİDEO İNDİR)
-    final fbTile = find.text('FB VİDEO İNDİR');
+    final l10n = AppLocalizations.of(
+      tester.element(find.byType(VidSaveHomePage)),
+    );
+    final facebook = kDownloadPlatforms.firstWhere(
+      (platform) => platform.id == 'facebook',
+    );
+
+    // Tap on the Facebook shortcut.
+    final fbTile = find.text(l10n.text(facebook.labelKey));
     expect(fbTile, findsOneWidget);
     await tester.tap(fbTile);
     await tester.pumpAndSettle();
 
     // Verify platform search modal opened
-    expect(find.text('Video ara veya bağlantı yapıştırın'), findsOneWidget);
+    expect(find.text(l10n.text('input_search_or_paste')), findsWidgets);
     expect(find.text('ARA'), findsOneWidget);
 
     // Enter search query
-    final searchInput = find.widgetWithText(TextField, 'Video ara veya bağlantı yapıştırın');
+    final searchInput = find.descendant(
+      of: find.byType(PlatformSearchDownloadModal),
+      matching: find.byType(TextField),
+    );
     await tester.enterText(searchInput, 'https://facebook.com/reel/12345');
     await tester.pump();
 
@@ -179,7 +191,10 @@ void main() {
       final qualityButton = find.byKey(ValueKey('quality_$height'));
       expect(qualityButton, findsOneWidget);
       expect(
-        find.descendant(of: qualityButton, matching: find.text('İNDİR')),
+        find.descendant(
+          of: qualityButton,
+          matching: find.text(l10n.text('btn_download')),
+        ),
         findsOneWidget,
       );
     }
@@ -187,7 +202,7 @@ void main() {
     expect(find.textContaining('Filigran'), findsNothing);
 
     // Each quality has its own INDIR button beside it
-    final indirButtons = find.text('İNDİR');
+    final indirButtons = find.text(l10n.text('btn_download'));
     expect(indirButtons, findsWidgets);
 
     // Click download on 720p HD quality
@@ -231,16 +246,23 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    final l10n = AppLocalizations.of(
+      tester.element(find.byType(VidSaveHomePage)),
+    );
+    final pinterest = kDownloadPlatforms.firstWhere(
+      (platform) => platform.id == 'pinterest',
+    );
+
     // Verify Pinterest card is present on grid
-    final pinterestTile = find.text('PINTEREST İNDİRİCİ');
+    final pinterestTile = find.text(l10n.text(pinterest.labelKey));
     expect(pinterestTile, findsOneWidget);
     await tester.ensureVisible(pinterestTile);
     await tester.tap(pinterestTile);
     await tester.pumpAndSettle();
 
     // Verify Pinterest search modal opened with appropriate hints
-    expect(find.text('PINTEREST İNDİRİCİ'), findsWidgets);
-    expect(find.text('pinterest.com veya pin.it linki yapıştırın veya arayın'), findsOneWidget);
+    expect(find.text(l10n.text(pinterest.labelKey)), findsWidgets);
+    expect(find.text(pinterest.hint), findsOneWidget);
 
     final searchInput = find.descendant(
       of: find.byType(BottomSheet),

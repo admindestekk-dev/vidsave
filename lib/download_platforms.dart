@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
+import 'app_localizations.dart';
+
 /// One of the social platforms the home screen offers as a shortcut.
 ///
 /// Each tile is independent: it has its own download button and resolves the
@@ -9,7 +11,8 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 /// button is pressed.
 class DownloadPlatform {
   const DownloadPlatform({
-    required this.label,
+    required this.id,
+    required this.labelKey,
     required this.hint,
     required this.assetPath,
     required this.letter,
@@ -20,7 +23,8 @@ class DownloadPlatform {
     this.showLetterOnTile = false,
   });
 
-  final String label;
+  final String id;
+  final String labelKey;
   final String hint;
   final String assetPath;
   final String letter;
@@ -35,6 +39,9 @@ class DownloadPlatform {
 
   /// Specific domains this platform allows. Empty list means any domain is allowed (e.g. general MP3).
   final List<String> allowedDomains;
+
+  String localizedLabel(BuildContext context) =>
+      AppLocalizations.of(context).text(labelKey);
 
   /// Checks if a given URL belongs to this platform.
   bool matchesUrl(String input) {
@@ -56,23 +63,26 @@ class DownloadPlatform {
 /// Tiles shown on the download screen, in display order.
 const List<DownloadPlatform> kDownloadPlatforms = [
   DownloadPlatform(
-    label: 'FB VİDEO İNDİR',
-    hint: 'facebook.com veya fb.watch',
+    id: 'facebook',
+    labelKey: 'platform_facebook_label',
+    hint: 'facebook.com · fb.watch',
     assetPath: 'assets/logos/facebook.png',
     letter: 'f',
     gradient: [Color(0xFF1877F2), Color(0xFF3B5998)],
     allowedDomains: ['facebook.com', 'fb.watch', 'fb.com'],
   ),
   DownloadPlatform(
-    label: 'İG VİDEO İNDİR',
-    hint: 'instagram.com veya instagr.am',
+    id: 'instagram',
+    labelKey: 'platform_instagram_label',
+    hint: 'instagram.com · instagr.am',
     assetPath: 'assets/logos/instagram.png',
     letter: 'İG',
     gradient: [Color(0xFFF58529), Color(0xFFDD2A7B)],
     allowedDomains: ['instagram.com', 'instagr.am'],
   ),
   DownloadPlatform(
-    label: 'TT VİDEO İNDİR',
+    id: 'tiktok',
+    labelKey: 'platform_tiktok_label',
     hint: 'tiktok.com',
     assetPath: 'assets/logos/tiktok.png',
     letter: 'TT',
@@ -80,7 +90,8 @@ const List<DownloadPlatform> kDownloadPlatforms = [
     allowedDomains: ['tiktok.com', 'douyin.com'],
   ),
   DownloadPlatform(
-    label: 'VM VİDEO İNDİR',
+    id: 'vimeo',
+    labelKey: 'platform_vimeo_label',
     hint: 'vimeo.com',
     assetPath: 'assets/logos/vimeo.png',
     letter: 'V',
@@ -88,24 +99,27 @@ const List<DownloadPlatform> kDownloadPlatforms = [
     allowedDomains: ['vimeo.com'],
   ),
   DownloadPlatform(
-    label: 'X VİDEO İNDİR',
-    hint: 'x.com veya twitter.com',
+    id: 'x',
+    labelKey: 'platform_x_label',
+    hint: 'x.com · twitter.com',
     assetPath: 'assets/logos/x.png',
     letter: 'X',
     gradient: [Color(0xFF2F3336), Color(0xFF000000)],
     allowedDomains: ['x.com', 'twitter.com', 't.co'],
   ),
   DownloadPlatform(
-    label: 'DM VİDEO İNDİR',
-    hint: 'dailymotion.com veya dai.ly',
+    id: 'dailymotion',
+    labelKey: 'platform_dailymotion_label',
+    hint: 'dailymotion.com · dai.ly',
     assetPath: 'assets/logos/dailymotion.png',
     letter: 'd',
     gradient: [Color(0xFF00AFF0), Color(0xFF0066CC)],
     allowedDomains: ['dailymotion.com', 'dai.ly'],
   ),
   DownloadPlatform(
-    label: 'PINTEREST İNDİRİCİ',
-    hint: 'pinterest.com veya pin.it',
+    id: 'pinterest',
+    labelKey: 'platform_pinterest_label',
+    hint: 'pinterest.com · pin.it',
     assetPath: 'assets/logos/pinterest.png',
     letter: 'P',
     gradient: [Color(0xFFE60023), Color(0xFFBD081C)],
@@ -113,8 +127,9 @@ const List<DownloadPlatform> kDownloadPlatforms = [
     allowedDomains: ['pinterest.com', 'pin.it', 'pinterest.co.uk', 'pinterest.fr', 'pinterest.de'],
   ),
   DownloadPlatform(
-    label: 'MP3 İNDİR',
-    hint: 'TikTok veya herhangi bir müzik/video bağlantısı',
+    id: 'mp3',
+    labelKey: 'platform_mp3_label',
+    hint: 'TikTok · music or video link',
     assetPath: 'assets/logos/mp3.png',
     letter: 'M',
     gradient: [Color(0xFF1DB954), Color(0xFF0E7C4B)],
@@ -126,29 +141,29 @@ const List<DownloadPlatform> kDownloadPlatforms = [
 /// A category shown in the "İndirilenler" section: either videos or MP3s.
 class DownloadCategory {
   const DownloadCategory({
-    required this.title,
-    required this.subtitle,
+    required this.titleKey,
+    required this.subtitleKey,
     required this.icon,
     required this.gradient,
   });
 
-  final String title;
-  final String subtitle;
+  final String titleKey;
+  final String subtitleKey;
   final IconData icon;
   final List<Color> gradient;
 }
 
 /// The two boxes that split the İndirilenler section: Video and MP3.
 const DownloadCategory kVideoCategory = DownloadCategory(
-  title: 'Video',
-  subtitle: 'MP4 / hareketli görüntü',
+  titleKey: 'cat_video_title',
+  subtitleKey: 'cat_video_sub',
   icon: Icons.video_library_rounded,
   gradient: [Color(0xFF087E8B), Color(0xFF0A5B63)],
 );
 
 const DownloadCategory kAudioCategory = DownloadCategory(
-  title: 'MP3',
-  subtitle: 'Ses / müzik dosyaları',
+  titleKey: 'cat_audio_title',
+  subtitleKey: 'cat_audio_sub',
   icon: Icons.graphic_eq_rounded,
   gradient: [Color(0xFF1DB954), Color(0xFF0E7C4B)],
 );
@@ -229,9 +244,9 @@ class PlatformButton extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                platform.label,
+                platform.localizedLabel(context),
                 textAlign: TextAlign.center,
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontSize: 11,
@@ -273,14 +288,15 @@ class PlatformButton extends StatelessWidget {
                               color: Colors.white,
                             ),
                           )
-                        : const Row(
+                        : Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(Icons.download_rounded, size: 15),
                               SizedBox(width: 3),
                               Text(
-                                'İNDİR',
+                                AppLocalizations.of(context)
+                                    .text('btn_download'),
                                 style: TextStyle(
                                   fontSize: 10.5,
                                   fontWeight: FontWeight.w800,
@@ -385,7 +401,7 @@ class DownloadCategoryCard extends StatelessWidget {
                 ),
                 const Spacer(),
                 Text(
-                  category.title,
+                  AppLocalizations.of(context).text(category.titleKey),
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w800,
@@ -394,7 +410,7 @@ class DownloadCategoryCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  category.subtitle,
+                  AppLocalizations.of(context).text(category.subtitleKey),
                   style: const TextStyle(
                     fontSize: 11.5,
                     color: Color(0xFF87949D),

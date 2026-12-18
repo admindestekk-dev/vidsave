@@ -1,14 +1,17 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vid_downloader_app/app_localizations.dart';
 import 'package:vid_downloader_app/download_platforms.dart';
 
 void main() {
   group('DownloadPlatform URL domain matching', () {
-    final fb = kDownloadPlatforms.firstWhere((p) => p.label.contains('FB'));
-    final ig = kDownloadPlatforms.firstWhere((p) => p.label.contains('İG'));
-    final tt = kDownloadPlatforms.firstWhere((p) => p.label.contains('TT'));
-    final vm = kDownloadPlatforms.firstWhere((p) => p.label.contains('VM'));
-    final x = kDownloadPlatforms.firstWhere((p) => p.label.contains('X'));
-    final dm = kDownloadPlatforms.firstWhere((p) => p.label.contains('DM'));
+    final fb = kDownloadPlatforms.firstWhere((p) => p.id == 'facebook');
+    final ig = kDownloadPlatforms.firstWhere((p) => p.id == 'instagram');
+    final tt = kDownloadPlatforms.firstWhere((p) => p.id == 'tiktok');
+    final vm = kDownloadPlatforms.firstWhere((p) => p.id == 'vimeo');
+    final x = kDownloadPlatforms.firstWhere((p) => p.id == 'x');
+    final dm = kDownloadPlatforms.firstWhere((p) => p.id == 'dailymotion');
     final mp3 = kDownloadPlatforms.firstWhere((p) => p.isAudio);
 
     test('Facebook only matches Facebook URLs', () {
@@ -56,6 +59,47 @@ void main() {
       expect(mp3.matchesUrl('https://instagram.com/reel/123'), isTrue);
       expect(mp3.matchesUrl('https://soundcloud.com/track'), isTrue);
       expect(mp3.matchesUrl('Sagopa Kajmer Ateşten Gömlek'), isTrue);
+    });
+
+    testWidgets('platform download action follows the selected locale', (
+      tester,
+    ) async {
+      Future<void> pumpWithLocale(Locale locale) {
+        return tester.pumpWidget(
+          MaterialApp(
+            locale: locale,
+            supportedLocales: const [
+              Locale('tr'),
+              Locale('en'),
+              Locale('fr'),
+            ],
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: Scaffold(
+              body: PlatformButton(platform: ig, onDownload: () {}),
+            ),
+          ),
+        );
+      }
+
+      await pumpWithLocale(const Locale('en'));
+      await tester.pumpAndSettle();
+      expect(find.text('DOWNLOAD'), findsOneWidget);
+      expect(find.text('Download Instagram Video'), findsOneWidget);
+
+      await pumpWithLocale(const Locale('fr'));
+      await tester.pumpAndSettle();
+      expect(find.text('TÉLÉCHARGER'), findsOneWidget);
+      expect(find.text('Télécharger la vidéo Instagram'), findsOneWidget);
+
+      await pumpWithLocale(const Locale('tr'));
+      await tester.pumpAndSettle();
+      expect(find.text('İNDİR'), findsOneWidget);
+      expect(find.text('Instagram Video İndir'), findsOneWidget);
     });
   });
 }

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vid_downloader_app/app_localizations.dart';
 import 'package:vid_downloader_app/admob_service.dart';
 import 'package:vid_downloader_app/download_platforms.dart';
 import 'package:vid_downloader_app/main.dart';
@@ -117,7 +118,13 @@ void main() {
     await tester.tap(find.text('Open Modal'));
     await tester.pumpAndSettle();
 
-    expect(find.text('MP3 İNDİR'), findsOneWidget);
+    final l10n = AppLocalizations.of(tester.element(find.byType(
+      PlatformSearchDownloadModal,
+    )));
+    final mp3Platform = kDownloadPlatforms.firstWhere(
+      (platform) => platform.id == 'mp3',
+    );
+    expect(find.text(l10n.text(mp3Platform.labelKey)), findsOneWidget);
     expect(find.text('ARA'), findsOneWidget);
 
     final input = find.byType(TextField);
