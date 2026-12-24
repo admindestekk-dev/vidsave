@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:audio_service/audio_service.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:chewie/chewie.dart';
 import 'package:flutter/material.dart';
@@ -12,6 +13,7 @@ import 'package:video_player/video_player.dart';
 
 import 'music_player.dart';
 import 'services/api_service.dart';
+import 'services/background_audio_service.dart';
 
 class PremiumPlayerScreen extends StatefulWidget {
   const PremiumPlayerScreen({
@@ -53,10 +55,14 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
   StreamSubscription<Duration>? _audioPositionSubscription;
   StreamSubscription<Duration>? _audioDurationSubscription;
   StreamSubscription<void>? _audioCompleteSubscription;
+  StreamSubscription<PlaybackState>? _backgroundPlaybackSubscription;
+  StreamSubscription<MediaItem?>? _backgroundMediaItemSubscription;
 
   Duration _audioPosition = Duration.zero;
   Duration _audioDuration = Duration.zero;
   PlayerState _audioState = PlayerState.stopped;
+  bool _backgroundPlaybackActive = false;
+  bool _backgroundPlaying = false;
   double _dragValue = 0;
   bool _isDragging = false;
   bool _isSeeking = false;
@@ -66,10 +72,13 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
   bool _isRenaming = false;
   bool _isHandlingOrientation = false;
   bool _isPlaybackCommandPending = false;
+  bool _isStartingBackgroundPlayback = false;
   String? _selectedQuality;
   Object? _error;
 
-  bool get _isPlaying => _isAudio
+  bool get _isPlaying => _backgroundPlaybackActive
+      ? _backgroundPlaying
+      : _isAudio
       ? _audioState == PlayerState.playing
       : (_videoController?.value.isPlaying ?? false);
 
@@ -133,6 +142,16 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
   }
 
   Future<void> _initializeAudio() async {
+    final backgroundHandler = _androidBackgroundHandler;
+    if (backgroundHandler != null && _file != null) {
+      await _startBackgroundPlayback(
+        showMessage: false,
+        wasPlaying: true,
+        initialPosition: Duration.zero,
+      );
+      return;
+    }
+
     final audioAsset = AssetEntity(
       id: _file?.path ?? _videoUrl ?? '',
       typeInt: AssetType.audio.index,
@@ -203,7 +222,7 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
   }
 
   void _updateWaveAnimation(PlayerState state) {
-    if (!_isAudio ||
+    if ((!_isAudio && !_backgroundPlaybackActive) ||
         (!_waveAnimation.isAnimating && state != PlayerState.playing)) {
       return;
     }
@@ -216,7 +235,10 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
     }
   }
 
-  Future<void> _initializeVideo() async {
+  Future<void> _initializeVideo({
+    Duration? initialPosition,
+    bool autoPlay = true,
+  }) async {
     VideoPlayerController controller;
     if (_videoUrl != null && _videoUrl!.isNotEmpty) {
       final parsedUri = Uri.parse(_videoUrl!);
@@ -246,9 +268,12 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
 
     _videoController = controller;
     await controller.setLooping(false);
+    if (initialPosition != null) {
+      await controller.seekTo(initialPosition);
+    }
     _chewieController = ChewieController(
       videoPlayerController: controller,
-      autoPlay: true,
+      autoPlay: autoPlay,
       allowFullScreen: true,
       deviceOrientationsOnEnterFullScreen: const [
         DeviceOrientation.landscapeLeft,
@@ -264,7 +289,142 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
         backgroundColor: Colors.white12,
       ),
     );
-    await controller.play();
+    if (autoPlay) await controller.play();
+  }
+
+  VidSaveAudioHandler? get _androidBackgroundHandler {
+    if (!Platform.isAndroid) return null;
+    return backgroundAudioHandler;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if ((state != AppLifecycleState.inactive &&
+            state != AppLifecycleState.paused) ||
+        _isAudio ||
+        _backgroundPlaybackActive ||
+        _isStartingBackgroundPlayback ||
+        _file == null ||
+        !_isPlaying) {
+      return;
+    }
+    unawaited(
+      _startBackgroundPlayback(showMessage: false)
+          .catchError((Object error, StackTrace stackTrace) {
+            debugPrint('Arka plan oynatmaya geçilemedi: $error\n$stackTrace');
+            if (mounted) _showMessage('Arka plan oynatma başlatılamadı.');
+          }),
+    );
+  }
+
+  Future<void> _startBackgroundPlayback({
+    required bool showMessage,
+    bool? wasPlaying,
+    Duration? initialPosition,
+  }) async {
+    if (_backgroundPlaybackActive || _isStartingBackgroundPlayback) return;
+    _isStartingBackgroundPlayback = true;
+    try {
+      final handler = _androidBackgroundHandler;
+      final file = _file;
+      if (handler == null || file == null) {
+        throw StateError('Arka plan medya servisi kullanılamıyor.');
+      }
+
+      final startPosition =
+          initialPosition ??
+          (_isAudio
+              ? _audioPosition
+              : _videoController?.value.position ?? Duration.zero);
+      final shouldPlay = wasPlaying ?? _isPlaying;
+      await handler.loadFile(
+        file,
+        title: _title,
+        initialPosition: startPosition,
+      );
+
+      final audioPlayer = _audioPlayer;
+      if (audioPlayer != null) await audioPlayer.pause();
+      final videoController = _videoController;
+      if (videoController != null) await videoController.pause();
+      if (shouldPlay) await handler.play();
+
+      await _releaseLocalPlayback();
+      _backgroundPlaybackActive = true;
+      _backgroundPlaying = handler.isPlaying;
+      _audioPosition = handler.currentPosition;
+      _audioDuration = handler.currentDuration ?? Duration.zero;
+      _audioState = _backgroundPlaying
+          ? PlayerState.playing
+          : PlayerState.paused;
+      _backgroundPlaybackSubscription = handler.playbackState.listen(
+        _updateBackgroundPlaybackState,
+      );
+      _backgroundMediaItemSubscription = handler.mediaItem.listen((item) {
+        if (!mounted || item?.duration == null) return;
+        setState(() => _audioDuration = item!.duration!);
+      });
+      _updateWaveAnimation(_audioState);
+      if (mounted) setState(() {});
+      if (showMessage && mounted) {
+        _showMessage('Arka plan dinleme açıldı.');
+      }
+    } finally {
+      _isStartingBackgroundPlayback = false;
+    }
+  }
+
+  void _updateBackgroundPlaybackState(PlaybackState state) {
+    if (!mounted) return;
+    setState(() {
+      _backgroundPlaying = state.playing;
+      _audioPosition = state.updatePosition;
+      _audioState = state.playing
+          ? PlayerState.playing
+          : state.processingState == AudioProcessingState.completed
+          ? PlayerState.completed
+          : PlayerState.paused;
+    });
+    _updateWaveAnimation(_audioState);
+  }
+
+  Future<void> _toggleBackgroundPlayback() async {
+    if (_backgroundPlaybackActive) {
+      if (!_isAudio) await _returnToVideoPlayback();
+      return;
+    }
+    try {
+      await _startBackgroundPlayback(showMessage: true, wasPlaying: _isPlaying);
+    } catch (error, stackTrace) {
+      debugPrint('Arka plan oynatma başlatılamadı: $error\n$stackTrace');
+      if (mounted) _showMessage('Arka plan oynatma başlatılamadı.');
+    }
+  }
+
+  Future<void> _returnToVideoPlayback() async {
+    final handler = _androidBackgroundHandler;
+    if (!_backgroundPlaybackActive || handler == null) return;
+    final position = handler.currentPosition;
+    final wasPlaying = handler.isPlaying;
+    await _backgroundPlaybackSubscription?.cancel();
+    await _backgroundMediaItemSubscription?.cancel();
+    _backgroundPlaybackSubscription = null;
+    _backgroundMediaItemSubscription = null;
+    await handler.stop();
+    _backgroundPlaybackActive = false;
+    _backgroundPlaying = false;
+    if (mounted) setState(() => _isLoading = true);
+    try {
+      await _initializeVideo(initialPosition: position, autoPlay: wasPlaying);
+      if (mounted) setState(() => _isLoading = false);
+    } catch (error, stackTrace) {
+      debugPrint('Videoya dönülemedi: $error\n$stackTrace');
+      if (!mounted) return;
+      setState(() {
+        _error = error;
+        _isLoading = false;
+      });
+    }
   }
 
   @override
@@ -294,6 +454,8 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
     _audioPositionSubscription?.cancel();
     _audioDurationSubscription?.cancel();
     _audioCompleteSubscription?.cancel();
+    _backgroundPlaybackSubscription?.cancel();
+    _backgroundMediaItemSubscription?.cancel();
     final audioPlayer = _audioPlayer;
     if (audioPlayer != null) unawaited(audioPlayer.dispose());
     _chewieController?.dispose();
@@ -308,6 +470,17 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
     if (_isPlaybackCommandPending) return;
     _isPlaybackCommandPending = true;
     try {
+      if (_backgroundPlaybackActive) {
+        final handler = _androidBackgroundHandler;
+        if (handler == null) return;
+        if (handler.isPlaying) {
+          await handler.pause();
+        } else {
+          await handler.play();
+        }
+        return;
+      }
+
       if (_isAudio) {
         final player = _audioPlayer;
         if (player == null) return;
@@ -343,7 +516,10 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
 
   Future<void> _seekAudio(Duration position) async {
     final player = _audioPlayer;
-    if (player == null) return;
+    final backgroundHandler = _backgroundPlaybackActive
+        ? _androidBackgroundHandler
+        : null;
+    if (player == null && backgroundHandler == null) return;
     _isSeeking = true;
     _pendingAudioSeekTarget = position;
     _lastAudioSeekTime = DateTime.now();
@@ -354,7 +530,11 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
     });
 
     try {
-      await player.seek(position);
+      if (backgroundHandler != null) {
+        await backgroundHandler.seek(position);
+      } else {
+        await player!.seek(position);
+      }
     } catch (e) {
       debugPrint('PremiumPlayer seekAudio error: $e');
     } finally {
@@ -525,12 +705,27 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
   }
 
   Future<void> _releasePlayback() async {
+    if (_backgroundPlaybackActive) {
+      await _androidBackgroundHandler?.stop();
+      _backgroundPlaybackActive = false;
+      _backgroundPlaying = false;
+    }
+    await _backgroundPlaybackSubscription?.cancel();
+    await _backgroundMediaItemSubscription?.cancel();
+    _backgroundPlaybackSubscription = null;
+    _backgroundMediaItemSubscription = null;
+    await _releaseLocalPlayback();
+  }
+
+  Future<void> _releaseLocalPlayback() async {
     await _audioStateSubscription?.cancel();
     await _audioPositionSubscription?.cancel();
     await _audioDurationSubscription?.cancel();
+    await _audioCompleteSubscription?.cancel();
     _audioStateSubscription = null;
     _audioPositionSubscription = null;
     _audioDurationSubscription = null;
+    _audioCompleteSubscription = null;
 
     final audioPlayer = _audioPlayer;
     _audioPlayer = null;
@@ -644,7 +839,7 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
             ? const Center(child: CircularProgressIndicator(color: _accent))
             : _error != null
             ? _buildError()
-            : _isAudio
+            : _isAudio || _backgroundPlaybackActive
             ? _buildAudioPlayer()
             : _buildVideoPlayer(),
       ),
@@ -857,6 +1052,21 @@ class _PremiumPlayerScreenState extends State<PremiumPlayerScreen>
   Widget _buildActionBar() => Row(
     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
     children: [
+      if (Platform.isAndroid && _file != null)
+        _PlayerAction(
+          key: const Key('premium_player_background_audio'),
+          icon: _backgroundPlaybackActive && !_isAudio
+              ? Icons.ondemand_video_rounded
+              : Icons.headphones_rounded,
+          label: _backgroundPlaybackActive && !_isAudio
+              ? 'Videoya dön'
+              : _backgroundPlaybackActive
+              ? 'Arka Plan Aktif'
+              : 'Arka Planda Dinle',
+          onPressed: _backgroundPlaybackActive && _isAudio
+              ? null
+              : _toggleBackgroundPlayback,
+        ),
       _PlayerAction(
         key: const Key('premium_player_quality'),
         icon: Icons.settings_rounded,
@@ -889,7 +1099,7 @@ class _PlayerAction extends StatelessWidget {
 
   final IconData icon;
   final String label;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) => TextButton(

@@ -506,6 +506,39 @@ class StreamValidationTests(unittest.TestCase):
             "https://example.com/av.mp4",
         )
 
+    def test_pick_direct_format_rejects_audio_only_stream_for_video(self):
+        audio_only = {
+            "vcodec": "none",
+            "acodec": "aac",
+            "ext": "mp4",
+            "url": "https://example.com/audio-in-mp4.mp4",
+        }
+        self.assertIsNone(
+            server._pick_direct_format(
+                {"requested_formats": [audio_only]}, "video"
+            )
+        )
+
+    def test_video_job_rejects_file_without_video_stream(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "audio-only.mp4"
+            path.write_bytes(b"audio")
+            job = server.Job(
+                id="audio-only",
+                kind="video",
+                source="https://example.com/video",
+            )
+            with (
+                patch.object(server, "_run_json", return_value={"title": "Sample"}),
+                patch.object(server, "_download_job_to_disk", return_value=str(path)),
+                patch.object(server, "_stream_types", return_value={"audio"}),
+                patch.object(server, "_update_job_in_db"),
+            ):
+                server._work(job)
+
+        self.assertEqual(job.status, "error")
+        self.assertIn("video akışı", job.error.lower())
+
     def test_audio_kind_rejects_progressive_video_stream(self):
         progressive = {
             "vcodec": "avc1",

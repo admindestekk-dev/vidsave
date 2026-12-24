@@ -31,6 +31,7 @@ import 'locale_service.dart';
 import 'video_player_screen.dart';
 import 'screens/browser_screen.dart';
 import 'screens/onboarding_screen.dart';
+import 'status_saver_screen.dart';
 import 'remote_config_service.dart';
 import 'home_screen.dart';
 import 'admob_banner_widget.dart';
@@ -41,6 +42,7 @@ import 'services/review_service.dart';
 import 'services/unified_download_engine.dart';
 import 'firebase_notification_service.dart';
 import 'services/app_update_service.dart';
+import 'services/background_audio_service.dart';
 import 'services/update_dialog.dart';
 import 'widgets/pro_server_reward_card.dart';
 
@@ -174,6 +176,14 @@ Future<void> _runExternalShareDownloads() async {
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+
+  if (Platform.isAndroid) {
+    try {
+      await initializeBackgroundAudioService();
+    } catch (error, stackTrace) {
+      debugPrint('Arka plan medya servisi başlatılamadı: $error\n$stackTrace');
+    }
+  }
 
   // Olası beklenmeyen asenkron veya UI hatalarında uygulamanın beyaz ekranda donup kalmasını önle
   FlutterError.onError = (details) {
@@ -353,6 +363,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
   bool _isCheckingClipboard = false;
   bool _isClipboardPromptShowing = false;
   bool _browserTabInitialized = false;
+  bool _statusSaverTabInitialized = false;
   String? _browserSearch;
   int _browserSearchId = 0;
   final _browserScreenKey = GlobalKey<BrowserScreenState>();
@@ -661,6 +672,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
   void _onDestinationSelected(int index) {
     setState(() {
       if (index == _browserIndex) _browserTabInitialized = true;
+      if (index == _statusSaverIndex) _statusSaverTabInitialized = true;
       _selectedIndex = index;
     });
   }
@@ -675,6 +687,8 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
   }
 
   static const int _browserIndex = 0;
+  static const int _statusSaverIndex = 3;
+  static const int _moreIndex = 4;
 
   /// The tab the app starts on; the back button returns here before exiting.
   static const int _homeIndex = 1;
@@ -722,7 +736,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
     final l10n = AppLocalizations.of(context);
 
     return Scaffold(
-      appBar: (_selectedIndex == _homeIndex || _selectedIndex == 3)
+      appBar: (_selectedIndex == _homeIndex || _selectedIndex == _moreIndex)
           ? AppBar(
               backgroundColor: Colors.transparent,
               elevation: 0,
@@ -776,6 +790,9 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
             resolver: _mediaResolver,
             downloader: _mediaDownloader,
           ),
+          _statusSaverTabInitialized
+              ? const StatusSaverScreen()
+              : const SizedBox.shrink(),
           MoreScreen(
             store: _backendSettingsStore,
             resolver: _backendResolver,
@@ -807,6 +824,11 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
                   icon: const Icon(Icons.layers_outlined),
                   activeIcon: const Icon(Icons.layers_rounded),
                   label: l10n.text('nav_bulk_download'),
+                ),
+                BottomNavigationBarItem(
+                  icon: const Icon(Icons.bookmark_border_rounded),
+                  activeIcon: const Icon(Icons.bookmark_rounded),
+                  label: l10n.text('nav_status_saver'),
                 ),
                 BottomNavigationBarItem(
                   icon: const Icon(Icons.grid_view_rounded),

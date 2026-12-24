@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'admob_banner_widget.dart';
 import 'admob_native_ad_widget.dart';
@@ -13,6 +15,7 @@ import 'premium_player_screen.dart';
 import 'screens/private_vault_screen.dart';
 import 'services/download_manager.dart';
 import 'services/private_vault_service.dart';
+import 'services/ringtone_service.dart';
 import 'storage_service.dart';
 import 'video_player_screen.dart';
 
@@ -183,6 +186,42 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _setAsRingtone(
+    BuildContext context,
+    DownloadItemModel item,
+  ) async {
+    final l10n = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final selected = await RingtoneService.setAsRingtone(
+        file: File(item.filePath),
+        fileName: item.name,
+      );
+      if (!context.mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            l10n.text(selected ? 'ringtone_set' : 'ringtone_cancelled'),
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } on PlatformException catch (error) {
+      if (!context.mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(error.message ?? l10n.text('ringtone_error')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } on Exception catch (error) {
+      if (!context.mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(content: Text('$error'), behavior: SnackBarBehavior.floating),
+      );
+    }
   }
 
   String _formatDate(DateTime dt) {
@@ -536,20 +575,50 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
               // Sağ İşlem Butonları (Şarkı Sözü, Oynat ve Sil)
               if (isAudio)
-                IconButton(
+                PopupMenuButton<String>(
                   icon: const Icon(
-                    Icons.lyrics_rounded,
+                    Icons.more_horiz_rounded,
                     color: _primaryOrange,
-                    size: 24,
                   ),
-                  tooltip: 'Şarkı Sözleri (Karaoke)',
-                  onPressed: () {
-                    LyricsBottomSheet.show(
-                      context: context,
-                      songTitle: item.name,
-                      filePath: item.filePath,
-                    );
+                  tooltip: AppLocalizations.of(context).text('audio_options'),
+                  onSelected: (value) {
+                    if (value == 'lyrics') {
+                      LyricsBottomSheet.show(
+                        context: context,
+                        songTitle: item.name,
+                        filePath: item.filePath,
+                      );
+                    } else if (value == 'ringtone') {
+                      unawaited(_setAsRingtone(cardContext, item));
+                    }
                   },
+                  itemBuilder: (menuContext) => [
+                    PopupMenuItem(
+                      value: 'lyrics',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.lyrics_rounded),
+                          const SizedBox(width: 8),
+                          Text(AppLocalizations.of(menuContext).text('lyrics')),
+                        ],
+                      ),
+                    ),
+                    if (Platform.isAndroid &&
+                        item.name.toLowerCase().endsWith('.mp3'))
+                      PopupMenuItem(
+                        value: 'ringtone',
+                        child: Row(
+                          children: [
+                            const Icon(Icons.notifications_active_outlined),
+                            const SizedBox(width: 8),
+                            Text(
+                              AppLocalizations.of(menuContext)
+                                  .text('set_ringtone'),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
                 ),
               IconButton(
                 icon: Icon(
@@ -666,7 +735,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     );
   }
 }
-
 
 /// Ortak Kullanılabilir Aktif İndirme Görevi Kartı (ActiveDownloadTaskCard)
 ///

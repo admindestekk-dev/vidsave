@@ -1,6 +1,7 @@
 package dev.admindestekk.vidsave
 
 import android.Manifest
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
@@ -20,6 +21,38 @@ import java.util.concurrent.Executors
 object PublicMediaExporter {
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    fun prepareRingtone(
+        context: Context,
+        sourcePath: String,
+        requestedName: String,
+        onComplete: (Uri?, String?) -> Unit,
+    ) {
+        val appContext = context.applicationContext
+        executor.execute {
+            try {
+                val source = File(sourcePath)
+                require(source.isFile) { "İndirilen MP3 dosyası bulunamadı." }
+                val name = requestedName.substringAfterLast('/').substringAfterLast('\\')
+                    .takeIf { it.isNotBlank() } ?: source.name
+                require(name.substringAfterLast('.', "").equals("mp3", ignoreCase = true)) {
+                    "Zil sesi olarak yalnızca MP3 dosyaları kullanılabilir."
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val uri = prepareRingtoneWithMediaStore(appContext, source, name)
+                    mainHandler.post { onComplete(uri, null) }
+                } else {
+                    prepareLegacyRingtone(appContext, source, name, onComplete)
+                }
+            } catch (error: Exception) {
+                Log.e("VidSaveMediaExport", "Zil sesi hazırlanamadı", error)
+                mainHandler.post {
+                    onComplete(null, error.localizedMessage ?: "Zil sesi hazırlanamadı.")
+                }
+            }
+        }
+    }
 
     fun export(context: Context, sourcePath: String?, requestedName: String?, result: MethodChannel.Result) {
         val appContext = context.applicationContext
@@ -48,6 +81,159 @@ object PublicMediaExporter {
                 mainHandler.post {
                     result.error("export_failed", error.localizedMessage ?: "Dosya kaydedilemedi.", null)
                 }
+            }
+        }
+    }
+
+    fun exportStatus(
+        context: Context,
+        sourceUri: String,
+        requestedName: String,
+        mimeType: String,
+        result: MethodChannel.Result,
+    ) {
+        val appContext = context.applicationContext
+        executor.execute {
+            try {
+                val uri = Uri.parse(sourceUri)
+                require(uri.scheme == "content") { "Durum dosyası URI biçimi geçersiz." }
+                require(mimeType.startsWith("image/") || mimeType.startsWith("video/")) {
+                    "Yalnızca resim ve video dosyaları galeriye kaydedilebilir."
+                }
+                val name = requestedName.substringAfterLast('/').substringAfterLast('\\')
+                    .takeIf { it.isNotBlank() } ?: "status"
+                val location = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    exportStatusWithMediaStore(appContext, uri, name, mimeType)
+                } else {
+                    exportStatusLegacy(appContext, uri, name, mimeType)
+                }
+                mainHandler.post { result.success(location) }
+            } catch (error: Exception) {
+                Log.e("VidSaveMediaExport", "Durum galeriye kaydedilemedi", error)
+                mainHandler.post {
+                    result.error(
+                        "status_export_failed",
+                        error.localizedMessage ?: "Durum galeriye kaydedilemedi.",
+                        null,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun prepareRingtoneWithMediaStore(
+        context: Context,
+        source: File,
+        name: String,
+    ): Uri {
+        val resolver = context.contentResolver
+        val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val relativePath = "${Environment.DIRECTORY_RINGTONES}/VidSave/"
+        val existing = resolver.query(
+            collection,
+            arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?",
+            arrayOf(name, relativePath),
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                ContentUris.withAppendedId(collection, cursor.getLong(0))
+            } else {
+                null
+            }
+        }
+        if (existing != null) {
+            val ringtoneFlag = ContentValues().apply {
+                put(MediaStore.Audio.Media.IS_RINGTONE, 1)
+            }
+            check(resolver.update(existing, ringtoneFlag, null, null) == 1) {
+                "MP3 zil sesi olarak işaretlenemedi."
+            }
+            return existing
+        }
+
+        val values = ContentValues().apply {
+            put(
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                uniqueMediaStoreName(context, collection, name, relativePath),
+            )
+            put(MediaStore.MediaColumns.MIME_TYPE, "audio/mpeg")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+            put(MediaStore.Audio.Media.IS_RINGTONE, 1)
+        }
+        val uri = resolver.insert(collection, values)
+            ?: throw IllegalStateException("Android zil sesi kaydı oluşturulamadı.")
+        try {
+            val output = resolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Android zil sesi dosyası açılamadı.")
+            output.use { stream -> source.inputStream().use { it.copyTo(stream) } }
+            val published = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+                put(MediaStore.Audio.Media.IS_RINGTONE, 1)
+            }
+            check(resolver.update(uri, published, null, null) == 1) {
+                "Android zil sesi kaydı yayınlanamadı."
+            }
+            return uri
+        } catch (error: Exception) {
+            try {
+                resolver.delete(uri, null, null)
+            } catch (cleanupError: Exception) {
+                Log.e("VidSaveMediaExport", "Zil sesi kaydı temizlenemedi", cleanupError)
+            }
+            throw error
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun prepareLegacyRingtone(
+        context: Context,
+        source: File,
+        name: String,
+        onComplete: (Uri?, String?) -> Unit,
+    ) {
+        val directory = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_RINGTONES),
+            "VidSave",
+        )
+        check(directory.isDirectory || directory.mkdirs()) {
+            "Zil sesi klasörü oluşturulamadı."
+        }
+        var destination = File(directory, name)
+        var index = 1
+        while (destination.exists()) {
+            destination = File(directory, numberedName(name, index++))
+        }
+        source.inputStream().use { input ->
+            destination.outputStream().use { output -> input.copyTo(output) }
+        }
+        MediaScannerConnection.scanFile(
+            context,
+            arrayOf(destination.absolutePath),
+            arrayOf("audio/mpeg"),
+        ) { _, uri ->
+            if (uri == null) {
+                destination.delete()
+                onComplete(null, "MP3 dosyası zil sesi listesine eklenemedi.")
+                return@scanFile
+            }
+            try {
+                val ringtoneFlag = ContentValues().apply {
+                    put(MediaStore.Audio.Media.IS_RINGTONE, 1)
+                }
+                if (context.contentResolver.update(uri, ringtoneFlag, null, null) != 1) {
+                    destination.delete()
+                    onComplete(null, "MP3 dosyası zil sesi olarak işaretlenemedi.")
+                } else {
+                    onComplete(uri, null)
+                }
+            } catch (error: Exception) {
+                destination.delete()
+                onComplete(
+                    null,
+                    error.localizedMessage ?: "MP3 dosyası zil sesi olarak işaretlenemedi.",
+                )
             }
         }
     }
@@ -92,6 +278,101 @@ object PublicMediaExporter {
             }
             throw error
         }
+    }
+
+    private fun exportStatusWithMediaStore(
+        context: Context,
+        sourceUri: Uri,
+        name: String,
+        mimeType: String,
+    ): String {
+        val resolver = context.contentResolver
+        val isImage = mimeType.startsWith("image/")
+        val collection = if (isImage) {
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        } else {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        }
+        val relativePath = if (isImage) {
+            "${Environment.DIRECTORY_PICTURES}/VidSave/"
+        } else {
+            "${Environment.DIRECTORY_MOVIES}/VidSave/"
+        }
+        val values = ContentValues().apply {
+            put(
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                uniqueMediaStoreName(context, collection, name, relativePath),
+            )
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val destination = resolver.insert(collection, values)
+            ?: throw IllegalStateException("Android galeri kaydı oluşturulamadı.")
+        try {
+            val input = resolver.openInputStream(sourceUri)
+                ?: throw IllegalStateException("Kaynak durum dosyası açılamadı.")
+            val output = resolver.openOutputStream(destination)
+                ?: throw IllegalStateException("Galeri hedef dosyası açılamadı.")
+            input.use { source -> output.use { source.copyTo(it) } }
+            val published = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            check(resolver.update(destination, published, null, null) == 1) {
+                "Galeri kaydı yayınlanamadı."
+            }
+            return destination.toString()
+        } catch (error: Exception) {
+            try {
+                resolver.delete(destination, null, null)
+            } catch (cleanupError: Exception) {
+                Log.e("VidSaveMediaExport", "Tamamlanmamış galeri kaydı temizlenemedi", cleanupError)
+            }
+            throw error
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun exportStatusLegacy(
+        context: Context,
+        sourceUri: Uri,
+        name: String,
+        mimeType: String,
+    ): String {
+        val directoryType = if (mimeType.startsWith("image/")) {
+            Environment.DIRECTORY_PICTURES
+        } else {
+            Environment.DIRECTORY_MOVIES
+        }
+        val directory = File(
+            Environment.getExternalStoragePublicDirectory(directoryType),
+            "VidSave",
+        )
+        check(directory.isDirectory || directory.mkdirs()) {
+            "Galeri klasörü oluşturulamadı."
+        }
+        var destination = File(directory, name)
+        var index = 1
+        while (destination.exists()) {
+            destination = File(directory, numberedName(name, index++))
+        }
+        try {
+            val input = context.contentResolver.openInputStream(sourceUri)
+                ?: throw IllegalStateException("Kaynak durum dosyası açılamadı.")
+            input.use { source -> destination.outputStream().use { source.copyTo(it) } }
+        } catch (error: Exception) {
+            if (destination.exists() && !destination.delete()) {
+                Log.e("VidSaveMediaExport", "Tamamlanmamış galeri dosyası silinemedi: $destination")
+            }
+            throw error
+        }
+        MediaScannerConnection.scanFile(
+            context,
+            arrayOf(destination.absolutePath),
+            arrayOf(mimeType),
+            null,
+        )
+        return destination.absolutePath
     }
 
     @Suppress("DEPRECATION")

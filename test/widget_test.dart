@@ -177,7 +177,7 @@ void main() {
     expect(find.byType(VidSaveHomePage), findsOneWidget);
     expect(
       tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar)).currentIndex,
-      3,
+      4,
     );
   });
 
@@ -211,7 +211,7 @@ void main() {
     final bar = tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar));
     expect(
       bar.items.map((item) => item.label).toList(),
-      ['Tarayıcı', 'İndir', 'Toplu İndirme', 'Ayarlar'],
+      ['Tarayıcı', 'İndir', 'Toplu İndirme', 'Durum', 'Ayarlar'],
     );
     final browserLabel = find.descendant(
       of: find.byType(BottomNavigationBar),

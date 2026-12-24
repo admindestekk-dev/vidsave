@@ -143,9 +143,21 @@ void main() {
     });
 
     test('UnifiedDownloadEngine ensures MP3 download results in .mp3 file even if downloader returns .mp4', () async {
-      // Create a fake downloaded MP4 file
+      // The test FFmpeg implementation copies the source, so provide MP3 data
+      // under a non-MP3 extension to exercise the conversion path.
       final mp4File = File('${tempDir.path}/downloaded_video.mp4');
-      await mp4File.writeAsString('fake mp4 video stream bytes');
+      await mp4File.writeAsBytes([
+        0x49,
+        0x44,
+        0x33,
+        0x03,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+      ]);
 
       final fakeResolver = _FakeVideoResolver(mp4File);
       final fakeDownloader = _FakeVideoDownloader(mp4File);
@@ -161,6 +173,32 @@ void main() {
       expect(finalFile.path.toLowerCase().endsWith('.mp3'), isTrue);
       expect(await finalFile.exists(), isTrue);
     });
+
+    test(
+      'MP3 request fails instead of returning audio in another format',
+      () async {
+        final nonMp3File = File('${tempDir.path}/downloaded_audio.m4a');
+        await nonMp3File.writeAsString('not mp3 data');
+
+        final fakeResolver = _FakeVideoResolver(
+          nonMp3File,
+          fileName: 'sample.m4a',
+        );
+        final fakeDownloader = _FakeVideoDownloader(nonMp3File);
+
+        await expectLater(
+          UnifiedDownloadEngine.instance.download(
+            rawUrl: 'https://example.com/audio',
+            type: 'mp3',
+            fallbackResolver: fakeResolver,
+            fallbackDownloader: fakeDownloader,
+            showSystemNotifications: false,
+            showDownloadInterstitial: false,
+          ),
+          throwsA(isA<MediaResolverException>()),
+        );
+      },
+    );
 
     test('video download does not publish an audio stream as MP3', () async {
       final mp3File = File('${tempDir.path}/downloaded_audio.mp3');

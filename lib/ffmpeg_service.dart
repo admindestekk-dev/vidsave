@@ -109,6 +109,12 @@ class LocalFFmpegService {
         // Test double: native FFmpeg cannot run under `flutter test`.
         if (await outputFile.exists()) await outputFile.delete();
         await inputFile.copy(outputFile.path);
+        if (!await _hasMp3Signature(outputFile)) {
+          await outputFile.delete();
+          throw const FormatException(
+            'Test FFmpeg MP3 çıktısı geçerli bir MP3 değil.',
+          );
+        }
         return outputFile;
       }
       // Copying MP4/M4A bytes into a .mp3 file is exactly the "downloaded MP3

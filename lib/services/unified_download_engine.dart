@@ -394,12 +394,22 @@ class UnifiedDownloadEngine {
                   .split(Platform.pathSeparator)
                   .last;
             } catch (convErr) {
-              // Keep the untouched download with its real container (m4a/aac/
-              // opus). Renaming those bytes to .mp3 produces a track that most
-              // players refuse to play.
+              try {
+                final failedMp3 = File('$mp3Path$mp3TargetName');
+                if (await failedMp3.exists()) await failedMp3.delete();
+                if (await downloadedFile.exists()) {
+                  await downloadedFile.delete();
+                }
+              } catch (cleanupErr) {
+                debugPrint(
+                  'UnifiedDownloadEngine Stage 1 MP3 cleanup failed: $cleanupErr',
+                );
+              }
               debugPrint(
-                'UnifiedDownloadEngine Stage 1 MP3 conversion failed, keeping '
-                'the original container: $convErr',
+                'UnifiedDownloadEngine Stage 1 MP3 conversion failed: $convErr',
+              );
+              throw MediaResolverException(
+                'İndirilen ses MP3 biçimine dönüştürülemedi: $convErr',
               );
             }
           }
@@ -640,10 +650,22 @@ class UnifiedDownloadEngine {
           }
           targetDownloadedFile = converted;
         } catch (convErr) {
-          // As in stage 1: never fake an .mp3 extension, keep the real file.
+          try {
+            final failedMp3 = File('$mp3Path$mp3FileName');
+            if (await failedMp3.exists()) await failedMp3.delete();
+            if (await targetDownloadedFile.exists()) {
+              await targetDownloadedFile.delete();
+            }
+          } catch (cleanupErr) {
+            debugPrint(
+              'UnifiedDownloadEngine Stage 2 MP3 cleanup failed: $cleanupErr',
+            );
+          }
           debugPrint(
-            'UnifiedDownloadEngine Stage 2 MP3 conversion failed, keeping the '
-            'original container: $convErr',
+            'UnifiedDownloadEngine Stage 2 MP3 conversion failed: $convErr',
+          );
+          throw MediaResolverException(
+            'İndirilen ses MP3 biçimine dönüştürülemedi: $convErr',
           );
         }
       }

@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -12,11 +13,11 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.view.WindowCompat
 import androidx.core.app.NotificationManagerCompat
-import io.flutter.embedding.android.FlutterActivity
+import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity() {
+class MainActivity : AudioServiceActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.enableEdgeToEdge(window)
@@ -24,12 +25,22 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val DOWNLOADS_CHANNEL = "vidsave/public_downloads"
+        private const val RINGTONE_CHANNEL = "vidsave/ringtone"
+        private const val STATUS_SAVER_CHANNEL = "vidsave/status_saver"
         private const val OVERLAY_CHANNEL = "vidsave/external_app_download_overlay"
         private const val WRITE_STORAGE_REQUEST = 4207
+        private const val RINGTONE_STORAGE_REQUEST = 4208
+        private const val RINGTONE_SETTINGS_REQUEST = 4209
+        private const val RINGTONE_PICKER_REQUEST = 4210
+        private const val STATUS_STORAGE_REQUEST = 4211
     }
 
     private var pendingLegacyExport: Pair<String, String>? = null
     private var pendingLegacyResult: MethodChannel.Result? = null
+    private var pendingRingtone: Pair<String, String>? = null
+    private var pendingRingtoneResult: MethodChannel.Result? = null
+    private var pendingStatusExport: Triple<String, String, String>? = null
+    private var pendingStatusExportResult: MethodChannel.Result? = null
     private var pendingOverlayDownloadUrl: String? = null
     private var pendingOverlayOpenDownload: Boolean = false
 
@@ -77,6 +88,72 @@ class MainActivity : FlutterActivity() {
             }
 
             PublicMediaExporter.export(applicationContext, sourcePath, fileName, result)
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            RINGTONE_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            if (call.method != "setRingtone") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val sourcePath = call.argument<String>("sourcePath")
+            val fileName = call.argument<String>("fileName")
+            if (sourcePath.isNullOrBlank() || fileName.isNullOrBlank()) {
+                result.error("invalid_arguments", "Dosya yolu veya adı eksik.", null)
+                return@setMethodCallHandler
+            }
+            if (pendingRingtoneResult != null) {
+                result.error("ringtone_in_progress", "Başka bir zil sesi işlemi sürüyor.", null)
+                return@setMethodCallHandler
+            }
+            pendingRingtone = sourcePath to fileName
+            pendingRingtoneResult = result
+            requestRingtoneSettingsAccess()
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            STATUS_SAVER_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            if (call.method != "saveToGallery") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val sourceUri = call.argument<String>("sourceUri")
+            val fileName = call.argument<String>("fileName")
+            val mimeType = call.argument<String>("mimeType")
+            if (sourceUri.isNullOrBlank() ||
+                fileName.isNullOrBlank() ||
+                mimeType.isNullOrBlank()
+            ) {
+                result.error("invalid_arguments", "Durum dosyası bilgileri eksik.", null)
+                return@setMethodCallHandler
+            }
+            if (pendingStatusExportResult != null) {
+                result.error("export_in_progress", "Başka bir kayıt işlemi sürüyor.", null)
+                return@setMethodCallHandler
+            }
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+                checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                pendingStatusExport = Triple(sourceUri, fileName, mimeType)
+                pendingStatusExportResult = result
+                requestPermissions(
+                    arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                    STATUS_STORAGE_REQUEST,
+                )
+                return@setMethodCallHandler
+            }
+            PublicMediaExporter.exportStatus(
+                applicationContext,
+                sourceUri,
+                fileName,
+                mimeType,
+                result,
+            )
         }
 
         MethodChannel(
@@ -314,6 +391,56 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    @Deprecated("Deprecated in Android")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        when (requestCode) {
+            RINGTONE_SETTINGS_REQUEST -> {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                    Settings.System.canWrite(this)
+                ) {
+                    continueRingtoneSetup()
+                } else {
+                    finishRingtoneWithError(
+                        "Varsayılan zil sesini değiştirmek için VidSave ayar izni gerekli.",
+                    )
+                }
+            }
+            RINGTONE_PICKER_REQUEST -> {
+                val result = pendingRingtoneResult ?: return
+                if (resultCode != RESULT_OK) {
+                    finishRingtone(false)
+                    return
+                }
+                val pickedUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    data?.getParcelableExtra(
+                        RingtoneManager.EXTRA_RINGTONE_PICKED_URI,
+                        Uri::class.java,
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+                }
+                if (pickedUri == null) {
+                    finishRingtoneWithError("Zil sesi seçilemedi.")
+                    return
+                }
+                try {
+                    RingtoneManager.setActualDefaultRingtoneUri(
+                        this,
+                        RingtoneManager.TYPE_RINGTONE,
+                        pickedUri,
+                    )
+                    finishRingtone(true)
+                } catch (error: Exception) {
+                    finishRingtoneWithError(
+                        error.localizedMessage ?: "Varsayılan zil sesi ayarlanamadı.",
+                    )
+                }
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         ExternalAppDownloadOverlayService.isAppInForeground = true
@@ -373,6 +500,36 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == STATUS_STORAGE_REQUEST) {
+            val result = pendingStatusExportResult ?: return
+            val request = pendingStatusExport
+            pendingStatusExportResult = null
+            pendingStatusExport = null
+            if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) {
+                result.error("permission_denied", "Galeriye kayıt izni verilmedi.", null)
+                return
+            }
+            if (request == null) {
+                result.error("invalid_request", "Durum kaydı bulunamadı.", null)
+                return
+            }
+            PublicMediaExporter.exportStatus(
+                applicationContext,
+                request.first,
+                request.second,
+                request.third,
+                result,
+            )
+            return
+        }
+        if (requestCode == RINGTONE_STORAGE_REQUEST) {
+            if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) {
+                finishRingtoneWithError("Zil sesi dosyasına erişim izni verilmedi.")
+            } else {
+                continueRingtoneSetup()
+            }
+            return
+        }
         if (requestCode != WRITE_STORAGE_REQUEST) return
 
         val result = pendingLegacyResult ?: return
@@ -388,5 +545,88 @@ class MainActivity : FlutterActivity() {
             return
         }
         PublicMediaExporter.export(applicationContext, request.first, request.second, result)
+    }
+
+    private fun requestRingtoneSettingsAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.System.canWrite(this)) {
+            try {
+                startActivityForResult(
+                    Intent(
+                        Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                        Uri.parse("package:$packageName"),
+                    ),
+                    RINGTONE_SETTINGS_REQUEST,
+                )
+            } catch (error: Exception) {
+                finishRingtoneWithError(
+                    error.localizedMessage ?: "Zil sesi ayarı açılamadı.",
+                )
+            }
+            return
+        }
+        continueRingtoneSetup()
+    }
+
+    private fun continueRingtoneSetup() {
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                RINGTONE_STORAGE_REQUEST,
+            )
+            return
+        }
+
+        val request = pendingRingtone ?: return
+        PublicMediaExporter.prepareRingtone(
+            applicationContext,
+            request.first,
+            request.second,
+        ) { uri, error ->
+            if (error != null || uri == null) {
+                finishRingtoneWithError(error ?: "Zil sesi hazırlanamadı.")
+                return@prepareRingtone
+            }
+            runOnUiThread {
+                try {
+                    startActivityForResult(
+                        Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                            putExtra(
+                                RingtoneManager.EXTRA_RINGTONE_TYPE,
+                                RingtoneManager.TYPE_RINGTONE,
+                            )
+                            putExtra(
+                                RingtoneManager.EXTRA_RINGTONE_TITLE,
+                                "Zil sesi seçin",
+                            )
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, uri)
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                        },
+                        RINGTONE_PICKER_REQUEST,
+                    )
+                } catch (launchError: Exception) {
+                    finishRingtoneWithError(
+                        launchError.localizedMessage ?: "Zil sesi seçicisi açılamadı.",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun finishRingtone(selected: Boolean) {
+        val result = pendingRingtoneResult ?: return
+        pendingRingtoneResult = null
+        pendingRingtone = null
+        result.success(selected)
+    }
+
+    private fun finishRingtoneWithError(message: String) {
+        val result = pendingRingtoneResult ?: return
+        pendingRingtoneResult = null
+        pendingRingtone = null
+        result.error("ringtone_failed", message, null)
     }
 }

@@ -1550,6 +1550,11 @@ def _format_has_audio(fmt: dict[str, Any]) -> bool:
     return (fmt.get("acodec") or "none") != "none"
 
 
+def _format_has_video(fmt: dict[str, Any]) -> bool:
+    """Whether a yt-dlp format carries a video track."""
+    return (fmt.get("vcodec") or "none") != "none"
+
+
 def _format_is_audio_only(fmt: dict[str, Any]) -> bool:
     return _format_has_audio(fmt) and (fmt.get("vcodec") or "none") == "none"
 
@@ -1567,22 +1572,24 @@ def _pick_direct_format(
 
     * audio needs a true audio-only track, otherwise the player would receive
       video bytes renamed to .mp3;
-    * video needs a track that already contains audio. A video-only DASH
-      stream plays silently on the device, which users report as "the
-      downloaded video has no sound". Those must be merged on the server.
+    * video needs both video and audio tracks. Incomplete streams must be
+      downloaded and merged on the server rather than published as a video.
     """
     requested = info.get("requested_formats") or []
     if len(requested) == 1 and requested[0].get("url"):
         candidate = requested[0]
         if kind == "audio":
             return candidate if _format_is_audio_only(candidate) else None
-        return candidate if _format_has_audio(candidate) else None
+        return (
+            candidate
+            if _format_has_video(candidate) and _format_has_audio(candidate)
+            else None
+        )
     if not requested and info.get("url"):
-        has_video = (info.get("vcodec") or "none") != "none"
         if kind == "audio":
             return info if _format_is_audio_only(info) else None
         # A progressive format: one URL already contains video + audio.
-        if has_video and _format_has_audio(info):
+        if _format_has_video(info) and _format_has_audio(info):
             return info
     return None
 
@@ -1899,6 +1906,11 @@ def _work(job: Job) -> None:
         # A merged file that silently lost its audio track is exactly the
         # "downloaded video has no sound" report, so refuse to publish it.
         stream_types = _stream_types(path)
+        if stream_types and job.kind == "video" and "video" not in stream_types:
+            raise RuntimeError(
+                "İndirilen dosyada video akışı bulunamadı. Lütfen bağlantıyı "
+                "kontrol edip tekrar deneyin."
+            )
         if stream_types and job.kind == "video" and "audio" not in stream_types:
             raise RuntimeError(
                 "İndirilen dosyada ses akışı bulunamadı. Lütfen farklı bir "

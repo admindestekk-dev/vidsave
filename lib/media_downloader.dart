@@ -1022,20 +1022,22 @@ class MediaDownloader {
       if (publishToMediaStore) await _publishToMediaStore(converted);
       return converted;
     } catch (ffmpegErr) {
-      debugPrint('MediaDownloader MP3 conversion fallback: $ffmpegErr');
+      debugPrint('MediaDownloader MP3 conversion failed: $ffmpegErr');
       if (await outputFile.exists()) {
         try {
           await outputFile.delete();
         } catch (_) {}
       }
-      // Recovery: keep the untouched download with its REAL container
-      // extension (m4a/aac/opus). Renaming those bytes to .mp3 is what makes
-      // the saved track unplayable, so never do it.
       if (await inputFile.exists()) {
-        if (publishToMediaStore) await _publishToMediaStore(inputFile);
-        return inputFile;
+        try {
+          await inputFile.delete();
+        } catch (cleanupErr) {
+          debugPrint('MediaDownloader MP3 source cleanup failed: $cleanupErr');
+        }
       }
-      rethrow;
+      throw MediaDownloadException(
+        'Ses dosyası MP3 biçimine dönüştürülemedi: $ffmpegErr',
+      );
     }
   }
 
