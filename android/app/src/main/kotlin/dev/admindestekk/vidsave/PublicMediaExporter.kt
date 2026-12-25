@@ -247,11 +247,7 @@ object PublicMediaExporter {
 
     private fun exportWithMediaStore(context: Context, source: File, name: String, mimeType: String): String {
         val resolver = context.contentResolver
-        val collection = when {
-            mimeType.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            mimeType.startsWith("audio/") -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-            else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
-        }
+        val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
         val relativePath = "${directoryFor(mimeType)}/"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, uniqueMediaStoreName(context, collection, name, relativePath))

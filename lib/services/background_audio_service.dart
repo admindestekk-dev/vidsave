@@ -15,7 +15,6 @@ Future<void> initializeBackgroundAudioService() async {
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'dev.admindestekk.vidsave.audio',
       androidNotificationChannelName: 'VidSave medya oynatma',
-      androidNotificationOngoing: true,
     ),
   );
   _backgroundAudioHandler = handler;
@@ -79,6 +78,7 @@ class VidSaveAudioHandler extends BaseAudioHandler with SeekHandler {
     await _player.stop();
     _currentItem = null;
     mediaItem.add(null);
+    await super.stop();
   }
 
   void _updateDuration(Duration? duration) {
