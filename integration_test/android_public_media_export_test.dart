@@ -23,8 +23,13 @@ void main() {
       for (final (extension, folder, collection) in [
         ('mp4', 'Movies/VidSave', 'video'),
         ('MP4', 'Movies/VidSave', 'video'),
+        ('mkv', 'Download/VidSave/Video', 'downloads'),
+        ('webm', 'Download/VidSave/Video', 'downloads'),
+        ('mov', 'Download/VidSave/Video', 'downloads'),
         ('mp3', 'Music/VidSave', 'audio'),
         ('m4a', 'Music/VidSave', 'audio'),
+        ('aac', 'Music/VidSave', 'audio'),
+        ('ogg', 'Music/VidSave', 'audio'),
         ('wav', 'Download/VidSave/Mp3', 'downloads'),
       ]) {
         final itemPrefix =

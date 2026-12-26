@@ -69,7 +69,7 @@ object PublicMediaExporter {
                 require(source.isFile) { "İndirilen medya dosyası bulunamadı." }
                 val name = requestedName?.substringAfterLast('/')?.substringAfterLast('\\')
                     ?.takeIf { it.isNotBlank() } ?: source.name
-                val mimeType = mimeTypeFor(name)
+                val mimeType = if (isMp4(name)) "video/mp4" else mimeTypeFor(name)
                 val location = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     exportWithMediaStore(appContext, source, name, mimeType)
                 } else {
@@ -244,9 +244,8 @@ object PublicMediaExporter {
     }
 
     private fun directoryFor(name: String, mimeType: String): String = when {
-        name.endsWith(".mp4", ignoreCase = true) -> "${Environment.DIRECTORY_MOVIES}/VidSave"
-        name.endsWith(".mp3", ignoreCase = true) ||
-            name.endsWith(".m4a", ignoreCase = true) -> "${Environment.DIRECTORY_MUSIC}/VidSave"
+        isMp4(name) -> "${Environment.DIRECTORY_MOVIES}/VidSave"
+        isMusicAudio(name) -> "${Environment.DIRECTORY_MUSIC}/VidSave"
         mimeType.startsWith("video/") -> "${Environment.DIRECTORY_DOWNLOADS}/VidSave/Video"
         mimeType.startsWith("audio/") -> "${Environment.DIRECTORY_DOWNLOADS}/VidSave/Mp3"
         mimeType.startsWith("image/") -> "${Environment.DIRECTORY_DOWNLOADS}/VidSave/Photo"
@@ -256,9 +255,8 @@ object PublicMediaExporter {
     private fun exportWithMediaStore(context: Context, source: File, name: String, mimeType: String): String {
         val resolver = context.contentResolver
         val collection = when {
-            name.endsWith(".mp4", ignoreCase = true) -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            name.endsWith(".mp3", ignoreCase = true) ||
-                name.endsWith(".m4a", ignoreCase = true) -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            isMp4(name) -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            isMusicAudio(name) -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
             else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
         }
         val relativePath = "${directoryFor(name, mimeType)}/"
@@ -427,6 +425,15 @@ object PublicMediaExporter {
         val dot = name.lastIndexOf('.')
         return if (dot > 0) "${name.substring(0, dot)}_$index${name.substring(dot)}" else "${name}_$index"
     }
+
+    private fun isMp4(name: String): Boolean =
+        name.substringAfterLast('.', "").equals("mp4", ignoreCase = true)
+
+    private fun isMusicAudio(name: String): Boolean =
+        when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+            "mp3", "m4a", "aac", "ogg" -> true
+            else -> false
+        }
 
     private fun mimeTypeFor(name: String): String =
         when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {

@@ -1501,7 +1501,7 @@ class MediaDownloader {
     }
   }
 
-  /// Publishes by filename extension: MP4 to Movies and MP3/M4A to Music.
+  /// Publishes MP4 to Movies and MP3/M4A/AAC/OGG to Music on Android.
   static Future<bool> exportToPublicDownloads(File file) async {
     if (!Platform.isAndroid) return false;
     try {
