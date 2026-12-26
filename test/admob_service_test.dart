@@ -458,6 +458,49 @@ void main() {
       expect(tester.getSize(find.byType(AdBannerWidget)), Size.zero);
     });
 
+    test('banner size fits the strip without shrinking the ad', () {
+      const adaptive = AdSize(width: 360, height: 50);
+      const tooTall = AdSize(width: 360, height: 90);
+      expect(selectBannerSize(adaptive, 360, 50), same(adaptive));
+      expect(selectBannerSize(tooTall, 360, 50), AdSize.banner);
+      expect(selectBannerSize(tooTall, 300, 50), isNull);
+      expect(selectBannerSize(tooTall, 360, 49), isNull);
+      expect(selectBannerSize(const AdSize(width: 360, height: 0), 360, 50), AdSize.banner);
+    });
+
+    testWidgets('loaded banner content stays within 65 pixels', (tester) async {
+      const adKey = ValueKey('test-banner');
+      final bannerAd = BannerAd(
+        adUnitId: 'test',
+        size: AdSize.banner,
+        request: const AdRequest(),
+        listener: BannerAdListener(),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: const SizedBox.expand(),
+            bottomNavigationBar: LayoutBuilder(
+              builder: (context, constraints) => buildBannerContent(
+                bannerAd: bannerAd,
+                margin: EdgeInsets.zero,
+                showBadge: true,
+                isDark: false,
+                child: const ColoredBox(key: adKey, color: Colors.blue),
+              ),
+            ),
+          ),
+        ),
+      );
+      final ad = find.byKey(adKey);
+      expect(tester.getSize(ad), const Size(320, 50));
+      final footer = find.byType(LayoutBuilder);
+      expect(tester.getSize(footer).height, 65);
+      expect(tester.getBottomLeft(find.byType(Scaffold)).dy,
+          tester.getBottomLeft(footer).dy);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('AdmobNativeAdWidget renders SizedBox.shrink in test environment', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(

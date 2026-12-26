@@ -120,9 +120,7 @@ void main() {
       expect(footer.children.first, isA<AdBannerWidget>());
       expect(footer.children[1], isA<LayoutBuilder>());
       final banner = footer.children.first as AdBannerWidget;
-      final margin = banner.margin.resolve(TextDirection.ltr);
-      expect(margin.top, inInclusiveRange(8, 12));
-      expect(margin.bottom, inInclusiveRange(8, 12));
+      expect(banner.margin, EdgeInsets.zero);
     }
 
     expectBannerAboveNavigation();

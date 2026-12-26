@@ -109,9 +109,14 @@ void main() {
       final footer = scaffold.bottomNavigationBar! as SafeArea;
       final banner = footer.child as AdBannerWidget;
       expect(banner.respectBottomSafeArea, isTrue);
-      final margin = banner.margin.resolve(TextDirection.ltr);
-      expect(margin.top, inInclusiveRange(8, 12));
-      expect(margin.bottom, inInclusiveRange(8, 12));
+      expect(banner.margin, EdgeInsets.zero);
+      expect(
+        find.descendant(
+          of: find.byWidget(scaffold.body!),
+          matching: find.byType(AdBannerWidget),
+        ),
+        findsNothing,
+      );
       final footerFinder = find.ancestor(
         of: find.byType(AdBannerWidget),
         matching: find.byType(SafeArea),

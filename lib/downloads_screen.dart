@@ -411,6 +411,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       bottomNavigationBar: AdmobService.enableAds
           ? const SafeArea(
               top: false,
+              left: false,
+              right: false,
               bottom: false,
               child: AdBannerWidget(respectBottomSafeArea: true),
             )
