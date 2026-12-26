@@ -513,9 +513,8 @@ class _BulkDownloadScreenState extends State<BulkDownloadScreen> {
       bottomNavigationBar: AdmobService.enableAds
           ? const SafeArea(
               top: false,
-              child: AdmobBannerWidget(
-                margin: EdgeInsets.only(top: 4, bottom: 6),
-              ),
+              bottom: false,
+              child: AdBannerWidget(respectBottomSafeArea: true),
             )
           : null,
     );

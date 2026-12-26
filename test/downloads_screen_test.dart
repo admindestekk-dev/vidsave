@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vid_downloader_app/admob_banner_widget.dart';
 import 'package:vid_downloader_app/admob_native_ad_widget.dart';
 import 'package:vid_downloader_app/admob_service.dart';
 import 'package:vid_downloader_app/download_item_model.dart';
@@ -77,6 +78,58 @@ void main() {
       tempDir.deleteSync(recursive: true);
     } catch (_) {}
   });
+
+  testWidgets(
+    'banner is in the safe footer and the last download remains reachable',
+    (tester) async {
+      tester.view.physicalSize = const Size(600, 640);
+      tester.view.devicePixelRatio = 1;
+      tester.view.padding = const FakeViewPadding(bottom: 24);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPadding);
+
+      for (var index = 0; index < 12; index++) {
+        await StorageService.addItem(
+          DownloadItemModel(
+            id: 'item-$index',
+            name: 'video-$index.mp4',
+            type: 'video',
+            sizeInBytes: 100,
+            filePath: 'video-$index.mp4',
+            downloadedAt: DateTime(2026, 1, index + 1),
+          ),
+        );
+      }
+
+      await tester.pumpWidget(const MaterialApp(home: DownloadsScreen()));
+      await tester.pumpAndSettle();
+
+      final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+      final footer = scaffold.bottomNavigationBar! as SafeArea;
+      final banner = footer.child as AdBannerWidget;
+      expect(banner.respectBottomSafeArea, isTrue);
+      final margin = banner.margin.resolve(TextDirection.ltr);
+      expect(margin.top, inInclusiveRange(8, 12));
+      expect(margin.bottom, inInclusiveRange(8, 12));
+      final footerFinder = find.ancestor(
+        of: find.byType(AdBannerWidget),
+        matching: find.byType(SafeArea),
+      ).first;
+      expect(tester.getSize(footerFinder).height, 0);
+
+      await tester.dragUntilVisible(
+        find.text('video-0.mp4'),
+        find.byType(ListView),
+        const Offset(0, -300),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getBottomLeft(find.text('video-0.mp4')).dy,
+        lessThanOrEqualTo(tester.getTopLeft(find.byType(AdBannerWidget)).dy - 8),
+      );
+    },
+  );
 
   testWidgets(
     'VideoPlayerScreen and MusicPlayerScreen can be instantiated with file',

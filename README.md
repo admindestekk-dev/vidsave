@@ -101,6 +101,9 @@ AdMob privacy messages and verify consent and placements on a registered test
 device before publishing. Debug and profile builds do not request ads unless
 `--dart-define=VIDSAVE_UMP_TEST_DEVICE_ID=<test-device-id>` is supplied; never
 click production ads while testing.
+The anchored adaptive banner uses Google's test banner unit in non-release
+builds, and sits above the navigation bar with spacing around it. Verify the
+actual placement and accidental-click risk on devices before publishing.
 
 On each app launch, UMP updates consent information before ad initialization.
 It shows an available form only when required and checks `canRequestAds()`
@@ -108,11 +111,16 @@ before requesting ads. Configure the relevant messages in AdMob Privacy &
 messaging, including any applicable US state messages; do not assume that a
 country is exempt. The update itself may require a network request.
 
-The optional rewarded ad grants an interstitial exemption for three successful
-downloads. iOS and native ads remain disabled because their production ad unit
-IDs have not been supplied. Before building for iOS, configure
-`ADMOB_IOS_APP_ID` as an Xcode build setting with the iOS AdMob app ID; the
-Android ID must not be used there.
+Full-screen ad loads are deduplicated per format, with at least 15 seconds
+between requests. Failed loads retry after 30, 60, then at most 120 seconds.
+
+In the quality selector, only the lowest listed video and MP3 quality is
+ad-free. Higher qualities use a preloaded rewarded ad; completing it starts the
+download, while an unavailable ad is bypassed. The separate optional reward
+grants quality-priority credits for three downloads. iOS and native ads remain
+disabled because their production ad unit IDs have not been supplied. Before
+building for iOS, configure `ADMOB_IOS_APP_ID` as an Xcode build setting with
+the iOS AdMob app ID; the Android ID must not be used there.
 
 The app targets API 36 and enables edge-to-edge on older Android versions too.
 Before release, check screens, dialogs, keyboard, video playback and system-bar

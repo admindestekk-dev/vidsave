@@ -46,15 +46,18 @@ class _HomeScreenState extends State<HomeScreen> {
               if (AdmobService.enableAds) ...[
                 const SizedBox(height: 16),
                 const ProServerRewardCard(),
-                const SizedBox(height: 16),
-                const AdmobBannerWidget(
-                  margin: EdgeInsets.symmetric(vertical: 8),
-                ),
               ],
             ],
           ),
         ),
       ),
+      bottomNavigationBar: AdmobService.enableAds
+          ? const SafeArea(
+              top: false,
+              bottom: false,
+              child: AdBannerWidget(respectBottomSafeArea: true),
+            )
+          : null,
     );
   }
 }

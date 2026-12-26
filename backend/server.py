@@ -980,7 +980,7 @@ class Job:
     ext: str | None = None
     mime: str | None = None
     error: str | None = None
-    # Requested video height in pixels (480/720/1080/...); None = "en iyi".
+    # Video maximum height in pixels or audio bitrate in kbps; None = default.
     height: int | None = None
     # When True the job only probes the link: no download, just title+options.
     info_only: bool = False
@@ -1078,6 +1078,17 @@ def _parse_height(value: Any) -> int | None:
     return height
 
 
+def _parse_audio_bitrate(value: Any) -> int | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ValueError("invalid bitrate")
+    match = re.fullmatch(r"(128|192|256|320)[kK]?", str(value).strip())
+    if not match:
+        raise ValueError("invalid bitrate")
+    return int(match.group(1))
+
+
 def _available_qualities(info: dict[str, Any]) -> list[dict[str, Any]]:
     """Distinct video heights the source offers, tallest first.
 
@@ -1136,11 +1147,8 @@ def _format_selector(
 ) -> str:
     """Choose formats for metadata extraction and downloads.
 
-    Instagram video prefers separate MP4/M4A streams; other platforms prefer
-    a progressive stream to avoid a server-side merge where possible.
-
-    ``height`` is the resolution the user explicitly picked in the app.
-    For other platforms, the default is capped at 1080p to limit merge size.
+    Explicit video heights are strict upper bounds; yt-dlp picks the best
+    available format at or below that bound.
     """
     if kind == "audio":
         # Audio-only first. Prefer m4a so a progressive single file is already
@@ -1148,20 +1156,15 @@ def _format_selector(
         # exists (that path needs ffmpeg to extract the audio track).
         return "bestaudio[ext=m4a]/bestaudio/best"
 
-    if _is_instagram_url(source_url):
-        if height is None:
-            return "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+    if height is not None:
         cap = f"[height<={height}]"
-        return (
-            f"bestvideo[ext=mp4]{cap}+bestaudio[ext=m4a]/"
-            f"best[ext=mp4]{cap}/best{cap}/"
-            f"{_format_selector(kind, height)}"
-        )
+        return f"bestvideo{cap}+bestaudio/best{cap}"
 
-    cap = f"[height<={height}]" if height else "[height<=1080]"
-    # A picked 1080p falls back to *lower* resolutions when 1080p is missing;
-    # any other pick stays strictly at the requested height.
-    lower = "[height<=1080]" if (height or 1080) == 1080 else cap
+    if _is_instagram_url(source_url):
+        return "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+
+    cap = "[height<=1080]"
+    lower = "[height<=1080]"
     # Prefer h264 (avc1) video codec and aac/m4a audio codec for 100% Android/iOS native player compatibility.
     return (
         f"best[ext=mp4][vcodec^=avc1][acodec!=none]{cap}/"
@@ -1778,6 +1781,8 @@ def _download_job_to_disk(job: Job, target_source: str | None = None) -> str:
     """Download merged video or mp3 audio directly to WORK_DIR using yt-dlp + ffmpeg."""
     if not FFMPEG_PATH and job.kind != "audio":
         raise RuntimeError("Bu video için ayrı akışları birleştirmek gerekiyor; sunucuda ffmpeg kurulu olmalı.")
+    if not FFMPEG_PATH and job.kind == "audio" and job.height is not None:
+        raise RuntimeError("Seçilen MP3 bit hızı için sunucuda ffmpeg kurulu olmalı.")
 
     src = target_source or job.source
     out_tmpl = os.path.join(WORK_DIR, f"{job.id}.%(ext)s")
@@ -1870,7 +1875,17 @@ def _work(job: Job) -> None:
         direct = _pick_direct_format(info, job.kind)
         # Audio downloads are normalized to MP3 when ffmpeg is available.
         # If ffmpeg is absent, stream directly without transcode.
-        if direct is not None and (job.kind != "audio" or not FFMPEG_PATH):
+        direct_height = direct.get("height") if direct is not None else None
+        is_valid_video_quality = (
+            job.kind != "video"
+            or job.height is None
+            or (isinstance(direct_height, int) and 0 < direct_height <= job.height)
+        )
+        if (
+            direct is not None
+            and is_valid_video_quality
+            and (job.kind != "audio" or (not FFMPEG_PATH and job.height is None))
+        ):
             direct_url = direct.get("url")
             direct_headers = direct.get("http_headers") or {}
             if _is_tiktok_url(direct_url or "") or _is_tiktok_url(job.source):
@@ -1902,6 +1917,8 @@ def _work(job: Job) -> None:
 
         path = _download_job_to_disk(job, target_source)
         ext = os.path.splitext(path)[1].lstrip(".").lower() or "mp4"
+        if job.kind == "audio" and job.height is not None and ext != "mp3":
+            raise RuntimeError("Seçilen MP3 bit hızı için geçerli bir MP3 oluşturulamadı.")
 
         # A merged file that silently lost its audio track is exactly the
         # "downloaded video has no sound" report, so refuse to publish it.
@@ -1928,7 +1945,7 @@ def _work(job: Job) -> None:
             effect = (job.audio_effect or "normal").lower()
             needs_effect = effect in ("nightcore", "bassboost")
 
-            if needs_trim or needs_effect:
+            if needs_trim or needs_effect or job.height is not None:
                 processed_path = os.path.join(WORK_DIR, f"{job.id}_fx.mp3")
                 ff_cmd = [FFMPEG_PATH, "-y"]
                 if job.start_time is not None and job.start_time >= 0:
@@ -1942,7 +1959,12 @@ def _work(job: Job) -> None:
                 elif effect == "bassboost":
                     ff_cmd += ["-af", "bass=g=10"]
 
-                ff_cmd += ["-c:a", "libmp3lame", "-q:a", "0", processed_path]
+                ff_cmd += ["-c:a", "libmp3lame"]
+                if job.height in (128, 192, 256, 320):
+                    ff_cmd += ["-b:a", f"{job.height}k"]
+                else:
+                    ff_cmd += ["-q:a", "0"]
+                ff_cmd += [processed_path]
                 res_fx = subprocess.run(
                     ff_cmd,
                     capture_output=True,
@@ -1955,6 +1977,11 @@ def _work(job: Job) -> None:
                     except OSError:
                         pass
                     path = processed_path
+                elif job.height is not None:
+                    raise RuntimeError(
+                        "Seçilen MP3 bit hızına dönüştürme başarısız oldu: "
+                        + (res_fx.stderr or "ffmpeg çıktı dosyası oluşturamadı.")
+                    )
 
         # A .mp3 that is really AAC/Opus bytes is what users experience as
         # "the downloaded MP3 does not play", so verify the container before
@@ -2387,9 +2414,13 @@ def resolve() -> Response:
         except ValueError:
             return jsonify(status="error", error={"code": "url.invalid"}), 400
 
-    # An explicit height (or the `info` probe) makes the request "quality aware".
     try:
-        quality = _parse_height(body.get("height"))
+        if kind == "audio":
+            quality = _parse_audio_bitrate(
+                body.get("audioBitrate", body.get("height"))
+            )
+        else:
+            quality = _parse_height(body.get("maxHeight", body.get("height")))
     except ValueError:
         return jsonify(status="error", error={"code": "quality.invalid"}), 400
 

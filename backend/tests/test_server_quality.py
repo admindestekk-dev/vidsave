@@ -2,6 +2,8 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
+import yt_dlp
+
 from backend import server
 
 
@@ -70,6 +72,7 @@ class ServerQualityTests(unittest.TestCase):
         mock_pick_direct.return_value = {
             "url": "https://cdn.example/video_720.mp4",
             "ext": "mp4",
+            "height": 720,
         }
 
         response = self.client.post(
@@ -100,6 +103,7 @@ class ServerQualityTests(unittest.TestCase):
         mock_pick_direct.return_value = {
             "url": "https://cdn.example/video_720.mp4",
             "ext": "mp4",
+            "height": 720,
         }
 
         # First request creates the job
@@ -140,6 +144,77 @@ class ServerQualityTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         data = response.get_json()
         self.assertEqual(data["error"]["code"], "quality.invalid")
+
+    def test_quality_aliases_and_invalid_audio_bitrates(self):
+        source = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        for kind, field, value, expected in (
+            ("video", "maxHeight", 720, 720),
+            ("video", "height", 480, 480),
+            ("audio", "audioBitrate", "128K", 128),
+            ("audio", "audioBitrate", "192K", 192),
+            ("audio", "audioBitrate", "320K", 320),
+            ("audio", "height", 192, 192),
+        ):
+            with self.subTest(field=field, value=value):
+                job = server.Job(id="test", kind=kind, source=source, status="ready")
+                with (
+                    patch("backend.server._new_job", return_value=job) as new_job,
+                    patch("backend.server.threading.Thread"),
+                ):
+                    response = self.client.post(
+                        "/api/resolve",
+                        json={"url": source, "kind": kind, field: value},
+                    )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(new_job.call_args.kwargs["height"], expected)
+
+        for value in ("999K", "0", "abc", True):
+            with self.subTest(invalid=value):
+                response = self.client.post(
+                    "/api/resolve",
+                    json={"url": source, "kind": "audio", "audioBitrate": value},
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.get_json()["error"]["code"], "quality.invalid")
+
+    def test_selector_chooses_nearest_lower_quality_without_uncapped_fallback(self):
+        formats = [
+            {"format_id": str(height), "ext": "mp4", "vcodec": "avc1",
+             "acodec": "none", "height": height, "url": "https://cdn.example/video"}
+            for height in (360, 480, 1080)
+        ]
+        audio = {"format_id": "audio", "ext": "m4a", "vcodec": "none",
+                 "acodec": "aac", "url": "https://cdn.example/audio"}
+        with yt_dlp.YoutubeDL({"quiet": True}) as ydl:
+            selector = ydl.build_format_selector(server._format_selector("video", 720))
+            chosen = list(selector({"formats": formats + [audio], "incomplete_formats": False}))
+            self.assertEqual(chosen[0]["format_id"], "480+audio")
+            progressive = [
+                {**item, "acodec": "aac"} for item in formats
+            ]
+            chosen = list(selector({"formats": progressive, "incomplete_formats": False}))
+            self.assertEqual(chosen[0]["format_id"], "480")
+            chosen = list(selector({"formats": [formats[-1], audio], "incomplete_formats": False}))
+            self.assertEqual(chosen, [])
+
+    def test_unverified_or_over_cap_direct_stream_is_not_returned(self):
+        for direct_height in (None, 1080):
+            with self.subTest(height=direct_height):
+                job = server.Job(
+                    id="selected", kind="video",
+                    source="https://youtube.com/watch?v=test", height=720,
+                )
+                info = {"title": "clip", "url": "https://cdn.example/video.mp4",
+                        "ext": "mp4", "height": direct_height}
+                with (
+                    patch.object(server, "_run_json", return_value=info),
+                    patch.object(server, "_pick_direct_format", return_value=info),
+                    patch.object(server, "_download_job_to_disk", side_effect=RuntimeError("checked")),
+                    patch.object(server, "_update_job_in_db"),
+                ):
+                    server._work(job)
+                self.assertEqual(job.status, "error")
+                self.assertIsNone(job.direct_url)
 
     @patch("backend.server._run_json")
     def test_search_query_like_blok3_resolves_and_probes(self, mock_run_json):

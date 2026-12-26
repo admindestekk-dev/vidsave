@@ -219,10 +219,9 @@ class AnalyzeEndpointTests(unittest.TestCase):
     def test_instagram_selected_quality_and_audio_keep_their_constraints(self):
         source = "https://instagram.com/reel/abc/"
         selector = server._format_selector("video", 720, source_url=source)
-        self.assertTrue(selector.startswith(
-            "bestvideo[ext=mp4][height<=720]+bestaudio[ext=m4a]/"
-            "best[ext=mp4][height<=720]/best[height<=720]/"
-        ))
+        self.assertEqual(
+            selector, "bestvideo[height<=720]+bestaudio/best[height<=720]"
+        )
         self.assertEqual(
             server._format_selector("audio", source_url=source),
             server._format_selector("audio"),

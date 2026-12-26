@@ -19,7 +19,7 @@ class AdmobTestScreen extends StatelessWidget {
             'uygun olduğunda gösterilir.',
           ),
           SizedBox(height: 16),
-          AdmobBannerWidget(),
+          AdBannerWidget(),
           AdmobNativeAdWidget(),
         ],
       ),

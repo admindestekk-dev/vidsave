@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../admob_service.dart';
 import '../backend_media_resolver.dart';
+import '../backend_settings.dart';
 import '../client_media_resolver.dart';
 import '../clipboard_auto_download_service.dart';
 import '../download_item_model.dart';
@@ -29,6 +30,9 @@ import 'review_service.dart';
 class UnifiedDownloadEngine {
   UnifiedDownloadEngine._();
   static final UnifiedDownloadEngine instance = UnifiedDownloadEngine._();
+  final BackendMediaResolver _qualityResolver = BackendMediaResolver(
+    settingsStore: SecureBackendSettingsStore(),
+  );
 
   static const _audioExtensions = {
     'mp3',
@@ -140,9 +144,11 @@ class UnifiedDownloadEngine {
     onProgress,
     void Function(String status)? onStatus,
     MediaResolver? fallbackResolver,
+    MediaResolver? qualityResolver,
     MediaDownloader? fallbackDownloader,
     bool showSystemNotifications = true,
     bool showDownloadInterstitial = true,
+    bool usePriorityCredits = true,
     String? deduplicationKey,
     String? deduplicationToken,
   }) async {
@@ -191,8 +197,8 @@ class UnifiedDownloadEngine {
       if (showDownloadInterstitial) {
         await AdmobService.instance.showDownloadInterstitial();
       }
-      final hasPriorityCredit = await ProServerRewardService.instance
-          .hasPriorityCredits();
+      final hasPriorityCredit = height == null && usePriorityCredits &&
+          await ProServerRewardService.instance.hasPriorityCredits();
       effectiveHeight = hasPriorityCredit ? 0 : height;
       DownloadManager.instance.startTask(
         id: taskId,
@@ -211,9 +217,12 @@ class UnifiedDownloadEngine {
           fallbackResolver is! ClientMediaResolver;
       final targetUri = Uri.tryParse(targetUrl);
       final isInstagram = targetUri != null && isInstagramUrl(targetUri);
+      final hasSelectedQuality =
+          !isPhoto && effectiveHeight != null && effectiveHeight > 0;
 
       AnalyzeResult? analyzeResult;
-      if (!isCustomTestResolver &&
+      if (!hasSelectedQuality &&
+          !isCustomTestResolver &&
           (isInstagram ||
               isSegmentedManifestUrl ||
               targetUri == null ||
@@ -449,7 +458,9 @@ class UnifiedDownloadEngine {
             );
           }
 
-          await ProServerRewardService.instance.consumeCredit();
+          if (usePriorityCredits && height == null) {
+            await ProServerRewardService.instance.consumeCredit();
+          }
 
           await ReviewService.instance.recordSuccessfulDownload();
 
@@ -462,7 +473,7 @@ class UnifiedDownloadEngine {
         }
       }
 
-      if (isSegmentedManifestUrl) {
+      if (isSegmentedManifestUrl && !hasSelectedQuality) {
         throw const ApiException(
           'Backend .m3u8 akışını indirilebilir videoya dönüştüremedi.',
         );
@@ -476,11 +487,18 @@ class UnifiedDownloadEngine {
           : (isPhoto ? DownloadKind.photo : DownloadKind.video);
       final effectiveUri = Uri.tryParse(targetUrl) ?? Uri.parse(rawUrl);
 
-      final resolver =
-          (fallbackResolver != null &&
-              fallbackResolver is! BackendMediaResolver)
-          ? fallbackResolver
-          : ClientMediaResolver();
+      final MediaResolver resolver;
+      if (hasSelectedQuality) {
+        resolver = qualityResolver ??
+            (fallbackResolver is BackendMediaResolver || isCustomTestResolver
+                ? fallbackResolver!
+                : _qualityResolver);
+      } else {
+        resolver = (fallbackResolver != null &&
+                fallbackResolver is! BackendMediaResolver)
+            ? fallbackResolver
+            : ClientMediaResolver();
+      }
       final resolvedMedia = await resolver.resolve(
         effectiveUri,
         kind,
@@ -609,13 +627,23 @@ class UnifiedDownloadEngine {
       final isStage2RealMp3 = await MediaDownloader.isGenuineMp3File(
         targetDownloadedFile,
       );
+      final selectedBackendAudio =
+          isAudio && hasSelectedQuality && resolver is BackendMediaResolver;
+      if (selectedBackendAudio &&
+          (!isStage2RealMp3 ||
+              !targetDownloadedFile.path.toLowerCase().endsWith('.mp3'))) {
+        throw const FormatException(
+          'Sunucu seçilen ses kalitesinde geçerli bir MP3 döndürmedi.',
+        );
+      }
       final needsStage2AudioConversion =
           isAudio &&
           (!isStage2RealMp3 ||
               !targetDownloadedFile.path.toLowerCase().endsWith('.mp3') ||
-              (startTime != null && startTime > 0) ||
-              (endTime != null && endTime > 0) ||
-              (audioEffect != null && audioEffect != 'normal'));
+              (!selectedBackendAudio &&
+                  ((startTime != null && startTime > 0) ||
+                      (endTime != null && endTime > 0) ||
+                      (audioEffect != null && audioEffect != 'normal'))));
 
       if (needsStage2AudioConversion) {
         final appDir = await getApplicationDocumentsDirectory();
@@ -703,7 +731,9 @@ class UnifiedDownloadEngine {
         );
       }
 
-      await ProServerRewardService.instance.consumeCredit();
+      if (usePriorityCredits && height == null) {
+        await ProServerRewardService.instance.consumeCredit();
+      }
 
       await ReviewService.instance.recordSuccessfulDownload();
 

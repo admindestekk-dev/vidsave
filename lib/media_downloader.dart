@@ -19,8 +19,8 @@ import 'remote_config_service.dart';
 /// Implementations throw [MediaResolverException] when the link is unsupported
 /// or the upstream service does not return a usable media URL.
 abstract class MediaResolver {
-  /// [height] pins the requested video resolution in pixels (480/720/...);
-  /// null lets the backend pick its usual best quality.
+  /// [height] caps video resolution in pixels or specifies audio bitrate in
+  /// kbps; null lets the backend pick its usual best quality.
   /// [startTime] and [endTime] trim audio/video in seconds.
   /// [audioEffect] specifies audio post-processing: "normal", "nightcore", "bassboost".
   Future<ResolvedMedia> resolve(

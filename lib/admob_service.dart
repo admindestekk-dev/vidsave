@@ -8,15 +8,41 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'services/ad_shield_service.dart';
 import 'services/download_manager.dart';
 
+class _AdLoadSchedule {
+  Duration? lastRequest;
+  Duration? retryNotBefore;
+  int failures = 0;
+  int generation = 0;
+  bool scheduled = false;
+}
+
 /// VidSave AdMob manager.
 class AdmobService {
-  AdmobService._();
+  AdmobService._()
+    : _testLoadTime = null,
+      _interstitialLoader = null,
+      _rewardedLoader = null,
+      _appOpenLoader = null;
+
+  @visibleForTesting
+  AdmobService.forTesting(
+    this._testLoadTime,
+    this._interstitialLoader,
+    this._rewardedLoader,
+    this._appOpenLoader,
+  ) {
+    _isInitialized = true;
+    _canRequestAds = true;
+  }
+
   static final AdmobService instance = AdmobService._();
 
   static const bool enableAds = true;
 
   static const String androidBannerAdUnitId =
-      'ca-app-pub-1211474549569251/1378511214';
+      'ca-app-pub-1211474549569251/3960817222';
+  static const String _testBannerAdUnitId =
+      'ca-app-pub-3940256099942544/6300978111';
   static const String androidInterstitialAdUnitId =
       'ca-app-pub-1211474549569251/6471376590';
   static const String androidRewardedAdUnitId =
@@ -24,6 +50,7 @@ class AdmobService {
   static const String androidAppOpenAdUnitId =
       'ca-app-pub-1211474549569251/1051528957';
   static const Duration _appOpenAdCooldown = Duration(minutes: 2);
+  static const Duration _minimumLoadInterval = Duration(seconds: 15);
 
   static const String umpTestDeviceId = String.fromEnvironment(
     'VIDSAVE_UMP_TEST_DEVICE_ID',
@@ -39,7 +66,8 @@ class AdmobService {
     _ => null,
   };
 
-  static String get bannerAdUnitId => androidBannerAdUnitId;
+  static String get bannerAdUnitId =>
+      kReleaseMode ? androidBannerAdUnitId : _testBannerAdUnitId;
   static String get interstitialAdUnitId => androidInterstitialAdUnitId;
   static String get rewardedAdUnitId => androidRewardedAdUnitId;
   static String get appOpenAdUnitId => androidAppOpenAdUnitId;
@@ -53,9 +81,18 @@ class AdmobService {
   bool _appOpenRequested = false;
   bool _isShowingAd = false;
 
-  bool _isLoading = false;
-  bool _isLoadingInterstitial = false;
-  bool _isLoadingAppOpen = false;
+  bool _isRewardedLoading = false;
+  bool _isInterstitialLoading = false;
+  bool _isAppOpenLoading = false;
+  bool _disposed = false;
+  final Stopwatch _loadClock = Stopwatch()..start();
+  final Duration Function()? _testLoadTime;
+  final Future<void> Function(InterstitialAdLoadCallback)? _interstitialLoader;
+  final Future<void> Function(RewardedAdLoadCallback)? _rewardedLoader;
+  final Future<void> Function(AppOpenAdLoadCallback)? _appOpenLoader;
+  final _interstitialSchedule = _AdLoadSchedule();
+  final _rewardedSchedule = _AdLoadSchedule();
+  final _appOpenSchedule = _AdLoadSchedule();
   bool _isShowingFullScreenAd = false;
   Completer<void>? _fullScreenAdDone;
   bool _fullScreenRequestInProgress = false;
@@ -105,12 +142,66 @@ class AdmobService {
   void beginBatch() => _activeBatches++;
   void endBatch() => _activeBatches--;
 
+  Duration get _loadTime => _testLoadTime?.call() ?? _loadClock.elapsed;
+
+  bool _startLoad(_AdLoadSchedule schedule, Future<void> Function() retry) {
+    final now = _loadTime;
+    final lastRequest = schedule.lastRequest;
+    var allowedAt =
+        lastRequest == null ? null : lastRequest + _minimumLoadInterval;
+    final retryAt = schedule.retryNotBefore;
+    if (retryAt != null && (allowedAt == null || retryAt > allowedAt)) {
+      allowedAt = retryAt;
+    }
+    if (allowedAt != null && now < allowedAt) {
+      _scheduleLoad(schedule, allowedAt - now, retry);
+      return false;
+    }
+    schedule.lastRequest = now;
+    schedule.scheduled = false;
+    schedule.generation++;
+    return true;
+  }
+
+  void _scheduleLoad(
+    _AdLoadSchedule schedule,
+    Duration delay,
+    Future<void> Function() retry,
+  ) {
+    if (_disposed || schedule.scheduled) return;
+    schedule.scheduled = true;
+    final generation = ++schedule.generation;
+    unawaited(Future<void>.delayed(delay, () {
+      if (_disposed || schedule.generation != generation) return;
+      schedule.scheduled = false;
+      unawaited(retry());
+    }));
+  }
+
+  void _loadFailed(_AdLoadSchedule schedule, Future<void> Function() retry) {
+    if (_disposed) return;
+    if (schedule.failures < 3) schedule.failures++;
+    final delay = Duration(seconds: 30 << (schedule.failures - 1));
+    schedule.retryNotBefore = _loadTime + delay;
+    schedule.scheduled = false;
+    schedule.generation++;
+    _scheduleLoad(schedule, delay, retry);
+  }
+
+  void _loadSucceeded(_AdLoadSchedule schedule) {
+    schedule.failures = 0;
+    schedule.retryNotBefore = null;
+    schedule.scheduled = false;
+    schedule.generation++;
+  }
+
   /// Shows an interstitial for a user-initiated download.
   Future<bool> showDownloadInterstitial() => showInterstitialAd();
 
   /// AdMob SDK başlatma metodu (main.dart veya ilk ihtiyaçta çağrılır)
   Future<void> initialize() async {
-    if (!enableAds ||
+    if (_disposed ||
+        !enableAds ||
         kIsWeb ||
         !supportsAds ||
         isRunningInTest) {
@@ -162,35 +253,57 @@ class AdmobService {
   }
 
   Future<void> loadInterstitialAd() async {
-    if (!enableAds ||
+    if (_disposed ||
+        !enableAds ||
         !_isInitialized ||
         !_canRequestAds ||
-        _isLoadingInterstitial ||
+        _isInterstitialLoading ||
         _interstitialAd != null) {
       return;
     }
+    if (!_startLoad(_interstitialSchedule, loadInterstitialAd)) return;
 
-    _isLoadingInterstitial = true;
+    _isInterstitialLoading = true;
+    var completed = false;
+    void fail() {
+      if (completed) return;
+      completed = true;
+      _isInterstitialLoading = false;
+      _loadFailed(_interstitialSchedule, loadInterstitialAd);
+    }
+
+    final callback = InterstitialAdLoadCallback(
+      onAdLoaded: (ad) {
+        if (completed || _disposed) {
+          ad.dispose();
+          return;
+        }
+        completed = true;
+        _interstitialAd = ad;
+        _isInterstitialLoading = false;
+        _loadSucceeded(_interstitialSchedule);
+      },
+      onAdFailedToLoad: (error) {
+        debugPrint('AdmobService: Interstitial yüklenemedi: $error');
+        fail();
+      },
+    );
     try {
-      InterstitialAd.load(
-        adUnitId: interstitialAdUnitId,
-        request: const AdRequest(),
-        adLoadCallback: InterstitialAdLoadCallback(
-          onAdLoaded: (ad) {
-            _interstitialAd = ad;
-            _isLoadingInterstitial = false;
-          },
-          onAdFailedToLoad: (error) {
-            _isLoadingInterstitial = false;
-            debugPrint('AdmobService: Interstitial yüklenemedi: $error');
-          },
-        ),
-      );
+      final loader = _interstitialLoader;
+      if (loader != null) {
+        await loader(callback);
+      } else {
+        await InterstitialAd.load(
+          adUnitId: interstitialAdUnitId,
+          request: const AdRequest(),
+          adLoadCallback: callback,
+        );
+      }
     } catch (error, stackTrace) {
-      _isLoadingInterstitial = false;
       debugPrint(
         'AdmobService: Interstitial yükleme hatası: $error\n$stackTrace',
       );
+      fail();
     }
   }
 
@@ -268,39 +381,60 @@ class AdmobService {
 
   /// App Open (Uygulama Açılış) reklamını önceden yükler
   Future<void> loadAppOpenAd() async {
-    if (!enableAds ||
+    if (_disposed ||
+        !enableAds ||
         !_isInitialized ||
         !_canRequestAds ||
-        _isLoadingAppOpen ||
+        _isAppOpenLoading ||
         _appOpenAd != null) {
       return;
     }
+    if (!_startLoad(_appOpenSchedule, loadAppOpenAd)) return;
 
-    _isLoadingAppOpen = true;
+    _isAppOpenLoading = true;
+    var completed = false;
+    void fail() {
+      if (completed) return;
+      completed = true;
+      _isAppOpenLoading = false;
+      _loadFailed(_appOpenSchedule, loadAppOpenAd);
+    }
+
+    final callback = AppOpenAdLoadCallback(
+      onAdLoaded: (ad) {
+        if (completed || _disposed) {
+          ad.dispose();
+          return;
+        }
+        completed = true;
+        _appOpenAd = ad;
+        _appOpenLoadTime = DateTime.now();
+        _isAppOpenLoading = false;
+        _loadSucceeded(_appOpenSchedule);
+        debugPrint('AdmobService: App Open reklam yüklendi.');
+        if (_appOpenRequested) {
+          unawaited(showAppOpenAdIfAvailable());
+        }
+      },
+      onAdFailedToLoad: (error) {
+        debugPrint('AdmobService: App Open reklam yüklenemedi: $error');
+        fail();
+      },
+    );
     try {
-      AppOpenAd.load(
-        adUnitId: appOpenAdUnitId,
-        request: const AdRequest(),
-        adLoadCallback: AppOpenAdLoadCallback(
-          onAdLoaded: (ad) {
-            _appOpenAd = ad;
-            _appOpenLoadTime = DateTime.now();
-            _isLoadingAppOpen = false;
-            debugPrint('AdmobService: App Open reklam yüklendi.');
-            if (_appOpenRequested) {
-              unawaited(showAppOpenAdIfAvailable());
-            }
-          },
-          onAdFailedToLoad: (error) {
-            _isLoadingAppOpen = false;
-            _appOpenAd = null;
-            debugPrint('AdmobService: App Open reklam yüklenemedi: $error');
-          },
-        ),
-      );
-    } catch (e) {
-      _isLoadingAppOpen = false;
-      debugPrint('AdmobService: loadAppOpenAd exception: $e');
+      final loader = _appOpenLoader;
+      if (loader != null) {
+        await loader(callback);
+      } else {
+        await AppOpenAd.load(
+          adUnitId: appOpenAdUnitId,
+          request: const AdRequest(),
+          adLoadCallback: callback,
+        );
+      }
+    } catch (error, stackTrace) {
+      debugPrint('AdmobService: loadAppOpenAd exception: $error\n$stackTrace');
+      fail();
     }
   }
 
@@ -381,8 +515,6 @@ class AdmobService {
       didFinishShowing = true;
       if (dismissed) _lastShownTime = DateTime.now();
       _isShowingAd = false;
-      _appOpenAd = null;
-      _appOpenLoadTime = null;
       _setFullScreenAdShowing(false);
       ad.dispose();
       unawaited(loadAppOpenAd());
@@ -500,6 +632,7 @@ class AdmobService {
   }
 
   Future<void> _refreshConsentStatus() async {
+    final previouslyAllowed = _canRequestAds;
     try {
       _canRequestAds = await ConsentInformation.instance.canRequestAds();
     } catch (error, stackTrace) {
@@ -507,6 +640,11 @@ class AdmobService {
       debugPrint(
         'AdmobService: UMP consent durumu okunamadı: $error\n$stackTrace',
       );
+    }
+    if (!_disposed && _isInitialized && !previouslyAllowed && _canRequestAds) {
+      unawaited(loadInterstitialAd());
+      unawaited(loadRewardedAd());
+      unawaited(loadAppOpenAd());
     }
 
     try {
@@ -574,7 +712,7 @@ class AdmobService {
 
   /// Ödüllü reklamı önceden belleğe yükler (Pre-load)
   Future<void> loadRewardedAd({VoidCallback? onLoaded, VoidCallback? onFailed}) async {
-    if (!enableAds || !_isInitialized || !_canRequestAds) {
+    if (_disposed || !enableAds || !_isInitialized || !_canRequestAds) {
       onFailed?.call();
       return;
     }
@@ -582,54 +720,80 @@ class AdmobService {
       onLoaded?.call();
       return;
     }
-    if (_isLoading) {
+    if (_isRewardedLoading) {
       if (onLoaded != null) _pendingLoadedCallbacks.add(onLoaded);
       if (onFailed != null) _pendingFailedCallbacks.add(onFailed);
       return;
     }
-    _isLoading = true;
+    if (!_startLoad(_rewardedSchedule, loadRewardedAd)) {
+      onFailed?.call();
+      return;
+    }
+    _isRewardedLoading = true;
     if (onLoaded != null) _pendingLoadedCallbacks.add(onLoaded);
     if (onFailed != null) _pendingFailedCallbacks.add(onFailed);
 
-    try {
-      RewardedAd.load(
-        adUnitId: rewardedAdUnitId,
-        request: const AdRequest(),
-        rewardedAdLoadCallback: RewardedAdLoadCallback(
-          onAdLoaded: (ad) {
-            _rewardedAd = ad;
-            _isLoading = false;
-            debugPrint('AdmobService: Ödüllü reklam başarıyla yüklendi.');
-            final callbacks = List<VoidCallback>.from(_pendingLoadedCallbacks);
-            _pendingLoadedCallbacks.clear();
-            _pendingFailedCallbacks.clear();
-            for (final cb in callbacks) {
-              cb();
-            }
-          },
-          onAdFailedToLoad: (error) {
-            _rewardedAd = null;
-            _isLoading = false;
-            debugPrint('AdmobService: Ödüllü reklam yükleme hatası: $error');
-            final callbacks = List<VoidCallback>.from(_pendingFailedCallbacks);
-            _pendingLoadedCallbacks.clear();
-            _pendingFailedCallbacks.clear();
-            for (final cb in callbacks) {
-              cb();
-            }
-          },
-        ),
-      );
-    } catch (e) {
-      _isLoading = false;
-      debugPrint('AdmobService: loadRewardedAd exception: $e');
-      final callbacks = List<VoidCallback>.from(_pendingFailedCallbacks);
-      _pendingLoadedCallbacks.clear();
-      _pendingFailedCallbacks.clear();
-      for (final cb in callbacks) {
-        cb();
-      }
+    var completed = false;
+    void fail() {
+      if (completed) return;
+      completed = true;
+      _isRewardedLoading = false;
+      _loadFailed(_rewardedSchedule, loadRewardedAd);
+      _notifyRewardedFailure();
     }
+
+    final callback = RewardedAdLoadCallback(
+      onAdLoaded: (ad) {
+        if (completed || _disposed) {
+          ad.dispose();
+          return;
+        }
+        completed = true;
+        _rewardedAd = ad;
+        _isRewardedLoading = false;
+        _loadSucceeded(_rewardedSchedule);
+        debugPrint('AdmobService: Ödüllü reklam başarıyla yüklendi.');
+        final callbacks = List<VoidCallback>.from(_pendingLoadedCallbacks);
+        _pendingLoadedCallbacks.clear();
+        _pendingFailedCallbacks.clear();
+        for (final cb in callbacks) {
+          cb();
+        }
+      },
+      onAdFailedToLoad: (error) {
+        debugPrint('AdmobService: Ödüllü reklam yükleme hatası: $error');
+        fail();
+      },
+    );
+    try {
+      final loader = _rewardedLoader;
+      if (loader != null) {
+        await loader(callback);
+      } else {
+        await RewardedAd.load(
+          adUnitId: rewardedAdUnitId,
+          request: const AdRequest(),
+          rewardedAdLoadCallback: callback,
+        );
+      }
+    } catch (error, stackTrace) {
+      debugPrint('AdmobService: loadRewardedAd exception: $error\n$stackTrace');
+      fail();
+    }
+  }
+
+  void _notifyRewardedFailure() {
+    final callbacks = List<VoidCallback>.from(_pendingFailedCallbacks);
+    _pendingLoadedCallbacks.clear();
+    _pendingFailedCallbacks.clear();
+    for (final cb in callbacks) {
+      cb();
+    }
+  }
+
+  Future<void> preloadRewardedAd() async {
+    await initialize();
+    await loadRewardedAd();
   }
 
   /// Rewarded-ad download callback.
@@ -669,62 +833,17 @@ class AdmobService {
       return;
     }
 
+    if (!_isInitialized || !_canRequestAds || _rewardedAd == null) {
+      debugPrint('AdmobService: Ödüllü reklam hazır değil; indirme başlatılıyor.');
+      unawaited(preloadRewardedAd());
+      await onRewardEarned();
+      return;
+    }
+
     final isShieldBlocked = await AdShieldService.instance.isAdBlocked();
     if (isShieldBlocked) {
       debugPrint('AdmobService: AdShield aktif; indirme reklamsız sürdürülüyor.');
       await onRewardEarned();
-      return;
-    }
-
-    await initialize();
-    if (!_isInitialized) {
-      await onRewardEarned();
-      return;
-    }
-
-    // 2. ÜCRETSİZ / GİRİŞ YAPMAMIŞ KULLANICI:
-    // GDPR / UMP kullanıcı rızası henüz alınmadıysa öncelikle rıza formunu tamamla
-    if (!_consentGathered) {
-      await gatherConsentIfRequired();
-    }
-
-    if (_rewardedAd == null) {
-      // Reklam önceden yüklenmemişse yüklemeyi dene (azami 4 sn bekle)
-      // Kullanıcı deneyimi için zaman aşımına uğrarsa indirmeye devam et
-      final completer = Completer<void>();
-      loadRewardedAd(
-        onLoaded: () {
-          if (!completer.isCompleted) {
-            completer.complete();
-            unawaited(_presentRewardedAd(
-              onRewardEarned: onRewardEarned,
-              onAdDismissedWithoutReward: onAdDismissedWithoutReward,
-                ));
-          }
-        },
-        onFailed: () async {
-          if (!completer.isCompleted) {
-            completer.complete();
-            debugPrint(
-              'AdmobService: Reklam yüklenemedi, kullanıcı bekletilmeden indirmeye devam ediliyor.',
-            );
-            await onRewardEarned();
-          }
-        },
-      );
-
-      // Maksimum 4 saniye bekle; eğer ağ yavaşsa ve reklam yüklenemezse kullanıcıyı kilitleme
-      unawaited(
-        Future.delayed(const Duration(seconds: 4), () async {
-          if (!completer.isCompleted) {
-            completer.complete();
-            debugPrint(
-              'AdmobService: Reklam yükleme zaman aşımı (4 sn), indirme başlatılıyor.',
-            );
-            await onRewardEarned();
-          }
-        }),
-      );
       return;
     }
 
@@ -740,7 +859,10 @@ class AdmobService {
   }) async {
     if (!_isForeground ||
         _isShowingFullScreenAd ||
-        _hasActiveDownloads) {
+        _fullScreenRequestInProgress ||
+        _permissionRequests > 0 ||
+        _consentUpdate != null) {
+      debugPrint('AdmobService: Ödüllü reklam gösterilemiyor; indirme başlatılıyor.');
       await onRewardEarned();
       return;
     }
@@ -751,6 +873,33 @@ class AdmobService {
     }
 
     bool earnedReward = false;
+    bool finished = false;
+    final completer = Completer<void>();
+    Future<void>? download;
+
+    void startDownload() {
+      download ??= Future<void>.sync(onRewardEarned);
+    }
+
+    void finish({required bool failed}) {
+      if (finished) return;
+      finished = true;
+      _setFullScreenAdShowing(false);
+      ad.dispose();
+      unawaited(loadRewardedAd());
+      if (failed) {
+        startDownload();
+      } else if (!earnedReward) {
+        onAdDismissedWithoutReward?.call();
+      }
+      final pendingDownload = download;
+      if (pendingDownload == null) {
+        completer.complete();
+      } else {
+        completer.complete(pendingDownload);
+      }
+    }
+
     _rewardedAd = null;
     _setFullScreenAdShowing(true);
 
@@ -760,34 +909,27 @@ class AdmobService {
         unawaited(AdShieldService.instance.registerAdClick());
       },
       onAdDismissedFullScreenContent: (ad) {
-        _setFullScreenAdShowing(false);
-        ad.dispose();
-        _rewardedAd = null;
-        unawaited(loadRewardedAd());
-        if (!earnedReward) {
-          onAdDismissedWithoutReward?.call();
-        }
+        finish(failed: false);
       },
       onAdFailedToShowFullScreenContent: (ad, error) {
-        _setFullScreenAdShowing(false);
         debugPrint('AdmobService: Reklam gösterilemedi: $error');
-        ad.dispose();
-        _rewardedAd = null;
-        unawaited(loadRewardedAd());
-        // Reklam gösterim hatasında da indirmeyi bloke etme
-        onRewardEarned();
+        finish(failed: true);
       },
     );
 
-    ad.show(
-      onUserEarnedReward: (AdWithoutView ad, RewardItem reward) async {
-        debugPrint(
-          'AdmobService: Kullanıcı reklamı sonuna kadar izledi, indirme başlatılıyor.',
-        );
-        earnedReward = true;
-        await onRewardEarned();
-      },
-    );
+    try {
+      await ad.show(
+        onUserEarnedReward: (AdWithoutView ad, RewardItem reward) {
+          if (finished || earnedReward) return;
+          earnedReward = true;
+          startDownload();
+        },
+      );
+    } catch (error, stackTrace) {
+      debugPrint('AdmobService: Reklam gösterilemedi: $error\n$stackTrace');
+      finish(failed: true);
+    }
+    await completer.future;
   }
 
   /// Shows the optional reward ad and grants the reward only on completion.
@@ -903,7 +1045,6 @@ class AdmobService {
       onAdDismissedFullScreenContent: (ad) {
         _setFullScreenAdShowing(false);
         ad.dispose();
-        _rewardedAd = null;
         unawaited(loadRewardedAd());
         if (!earnedReward) {
           onAdDismissedWithoutReward?.call();
@@ -914,7 +1055,6 @@ class AdmobService {
         _setFullScreenAdShowing(false);
         debugPrint('AdmobService: Rewarded reklam gösterilemedi: $error');
         ad.dispose();
-        _rewardedAd = null;
         unawaited(loadRewardedAd());
         onAdFailedToLoad?.call();
         if (!completer.isCompleted) completer.complete(false);
@@ -945,6 +1085,17 @@ class AdmobService {
 
   /// Bellek yönetimi: Kaynakları temizle
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    for (final schedule in [
+      _interstitialSchedule,
+      _rewardedSchedule,
+      _appOpenSchedule,
+    ]) {
+      schedule.generation++;
+      schedule.scheduled = false;
+    }
+    _notifyRewardedFailure();
     _rewardedAd?.dispose();
     _rewardedAd = null;
     _interstitialAd?.dispose();

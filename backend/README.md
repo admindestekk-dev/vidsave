@@ -17,10 +17,15 @@ file. Restart the server after changing the environment variable. If the file
 cannot be created, startup fails. When no Instagram cookies are available or
 Instagram rejects access, the API reports `INSTAGRAM_LOGIN_REQUIRED`.
 Cookies can expire and access remains subject to Instagram's policies.
-Instagram video jobs prefer separate MP4 video and M4A audio streams and merge
-them into MP4 using ffmpeg, falling back to a single available format. Install
-ffmpeg on the server for downloads that require merging. The backend does not
-reject videos based on minimum file size or duration.
+By default Instagram video jobs prefer separate MP4 video and M4A audio streams.
+For an explicitly selected quality, `POST /api/resolve` accepts `maxHeight`
+for video (pixels) or `audioBitrate` for MP3 (`128K`, `192K`, `256K`, or
+`320K`); the legacy `height` field remains supported for either kind. Video
+selection uses the best available quality at or below the requested maximum.
+If no suitable format exists, the request fails rather than exceeding the cap.
+Install ffmpeg on the server for video merging and selected-bitrate MP3
+conversion. The backend does not reject videos based on minimum file size or
+duration.
 Set `VIDSAVE_API_KEY` in the process environment or in the project-root `.env`
 file; `.env` values are loaded without overriding values already supplied by
 the hosting environment. Keep `.env` out of version control. Requests return

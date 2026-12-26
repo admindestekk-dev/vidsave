@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import 'admob_service.dart';
@@ -12,29 +13,31 @@ import 'services/ad_shield_service.dart';
 /// - Test ve Web ortamlarında çökmeyi önler (`SizedBox.shrink()` döner).
 /// - İçerikle karışmaması için net bir reklam etiketi ("REKLAM") ve ayracı içerir (Politika gereksinimi).
 /// - Widget bellekten atıldığında `BannerAd` kaynağını güvenle dispose eder.
-class AdmobBannerWidget extends StatefulWidget {
-  const AdmobBannerWidget({
+class AdBannerWidget extends StatefulWidget {
+  const AdBannerWidget({
     super.key,
     this.showBadge = true,
-    this.margin = const EdgeInsets.symmetric(vertical: 8),
+    this.margin = const EdgeInsets.symmetric(vertical: 10),
+    this.respectBottomSafeArea = false,
   });
 
   final bool showBadge;
   final EdgeInsetsGeometry margin;
+  final bool respectBottomSafeArea;
 
   @override
-  State<AdmobBannerWidget> createState() => _AdmobBannerWidgetState();
+  State<AdBannerWidget> createState() => _AdBannerWidgetState();
 }
 
-class _AdmobBannerWidgetState extends State<AdmobBannerWidget> {
+class _AdBannerWidgetState extends State<AdBannerWidget> {
   BannerAd? _bannerAd;
   bool _isLoaded = false;
   bool _isSuppressed = false;
   int _loadGeneration = 0;
   int? _requestedWidth;
+  Orientation? _requestedOrientation;
 
-  Future<void> _checkAdShieldAndLoad(int width) async {
-    final generation = ++_loadGeneration;
+  Future<void> _checkAdShieldAndLoad(int width, int generation) async {
     if (!AdmobService.enableAds || !AdmobService.supportsAds) {
       return;
     }
@@ -71,13 +74,16 @@ class _AdmobBannerWidgetState extends State<AdmobBannerWidget> {
     );
     if (!mounted || generation != _loadGeneration) return;
     if (size == null) {
-      debugPrint('AdmobBannerWidget: Uyarlanabilir banner boyutu alınamadı.');
+      debugPrint('AdBannerWidget: Uyarlanabilir banner boyutu alınamadı.');
       return;
     }
-    _loadBannerAd(size);
+    await _loadBannerAd(size, generation);
   }
 
-  void _loadBannerAd(AnchoredAdaptiveBannerAdSize size) {
+  Future<void> _loadBannerAd(
+    AnchoredAdaptiveBannerAdSize size,
+    int generation,
+  ) async {
     _bannerAd?.dispose();
     final ad = BannerAd(
       adUnitId: AdmobService.bannerAdUnitId,
@@ -86,7 +92,7 @@ class _AdmobBannerWidgetState extends State<AdmobBannerWidget> {
       listener: BannerAdListener(
         onAdClicked: (ad) {
           debugPrint(
-            'AdmobBannerWidget: Banner tıklandı, AdShieldService kaydı alınıyor.',
+            'AdBannerWidget: Banner tıklandı, AdShieldService kaydı alınıyor.',
           );
           AdShieldService.instance.registerAdClick().then((newlyBlocked) {
             if (newlyBlocked && mounted) {
@@ -101,8 +107,9 @@ class _AdmobBannerWidgetState extends State<AdmobBannerWidget> {
         },
         onAdLoaded: (ad) async {
           final isBlocked = await AdShieldService.instance.isAdBlocked();
-          if (!mounted || isBlocked || !identical(_bannerAd, ad)) {
-            if (identical(_bannerAd, ad)) _bannerAd = null;
+          if (!identical(_bannerAd, ad)) return;
+          if (!mounted || isBlocked || generation != _loadGeneration) {
+            _bannerAd = null;
             ad.dispose();
             return;
           }
@@ -112,20 +119,35 @@ class _AdmobBannerWidgetState extends State<AdmobBannerWidget> {
           });
         },
         onAdFailedToLoad: (ad, error) {
-          ad.dispose();
-          if (mounted && identical(_bannerAd, ad)) {
-            setState(() {
-              _bannerAd = null;
-              _isLoaded = false;
-            });
-          }
-          debugPrint('AdmobBannerWidget: Banner yüklenemedi: $error');
+          _discardBanner(ad);
+          debugPrint('AdBannerWidget: Banner yüklenemedi: $error');
         },
       ),
     );
 
     _bannerAd = ad;
-    ad.load();
+    try {
+      await ad.load();
+    } on PlatformException catch (error, stackTrace) {
+      _discardBanner(ad);
+      debugPrint('AdBannerWidget: Banner yüklenemedi: $error\n$stackTrace');
+    } on MissingPluginException catch (error, stackTrace) {
+      _discardBanner(ad);
+      debugPrint('AdBannerWidget: Banner yüklenemedi: $error\n$stackTrace');
+    }
+  }
+
+  void _discardBanner(Ad ad) {
+    if (!identical(_bannerAd, ad)) return;
+    if (mounted) {
+      setState(() {
+        _bannerAd = null;
+        _isLoaded = false;
+      });
+    } else {
+      _bannerAd = null;
+    }
+    ad.dispose();
   }
 
   @override
@@ -154,22 +176,31 @@ class _AdmobBannerWidgetState extends State<AdmobBannerWidget> {
             ? constraints.maxWidth
             : MediaQuery.sizeOf(context).width;
         final width = (availableWidth - margin.horizontal).floor();
-        if (width > 0 && width != _requestedWidth) {
+        final orientation = MediaQuery.orientationOf(context);
+        if (width > 0 &&
+            (width != _requestedWidth || orientation != _requestedOrientation)) {
           _requestedWidth = width;
+          _requestedOrientation = orientation;
+          final generation = ++_loadGeneration;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted || _requestedWidth != width) return;
+            if (!mounted ||
+                _requestedWidth != width ||
+                _requestedOrientation != orientation ||
+                generation != _loadGeneration) {
+              return;
+            }
             setState(() {
               _isLoaded = false;
               _bannerAd?.dispose();
               _bannerAd = null;
             });
-            _checkAdShieldAndLoad(width);
+            _checkAdShieldAndLoad(width, generation);
           });
         }
         if (_isSuppressed || !_isLoaded || _bannerAd == null) {
           return const SizedBox.shrink();
         }
-        return Container(
+        final banner = Container(
           margin: widget.margin,
           alignment: Alignment.center,
           child: Column(
@@ -212,6 +243,9 @@ class _AdmobBannerWidgetState extends State<AdmobBannerWidget> {
             ],
           ),
         );
+        return widget.respectBottomSafeArea
+            ? SafeArea(left: false, top: false, right: false, child: banner)
+            : banner;
       },
     );
   }

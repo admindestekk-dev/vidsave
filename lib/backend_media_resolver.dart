@@ -300,6 +300,9 @@ class BackendMediaResolver implements MediaResolver {
       'kind': kind == DownloadKind.audio ? 'audio' : 'video',
       'job': ?jobId,
       'height': ?height,
+      if (height != null && kind == DownloadKind.audio)
+        'audioBitrate': '${height}K',
+      if (height != null && kind == DownloadKind.video) 'maxHeight': height,
       if (info) 'info': true,
       'start_time': ?startTime,
       'end_time': ?endTime,

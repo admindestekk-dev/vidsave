@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -127,6 +128,192 @@ void main() {
 
   tearDown(() {
     DownloadManager.instance.clearAllTasks();
+  });
+
+  var nextRequest = 0;
+  Future<void> openQualityOptions(
+    WidgetTester tester, {
+    required String platformId,
+    required _MockResolver resolver,
+    _MockResolver? qualityResolver,
+    required Future<void> Function(FutureOr<void> Function()) showRewardedAd,
+  }) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PlatformSearchDownloadModal(
+            platform: kDownloadPlatforms.firstWhere((p) => p.id == platformId),
+            resolver: resolver,
+            qualityResolver: qualityResolver,
+            downloader: _MockDownloader(),
+            showRewardedAd: showRewardedAd,
+          ),
+        ),
+      ),
+    );
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://facebook.com/reel/quality-test-${nextRequest++}',
+    );
+    await tester.tap(find.text('ARA'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('only the lowest listed video quality bypasses the reward gate', (
+    tester,
+  ) async {
+    final resolver = _MockResolver();
+    var adRequests = 0;
+    await openQualityOptions(
+      tester,
+      platformId: 'facebook',
+      resolver: resolver,
+      showRewardedAd: (download) async {
+        adRequests++;
+      },
+    );
+
+    expect(find.text('Reklam İzle'), findsNWidgets(3));
+    await tester.ensureVisible(find.byKey(const ValueKey('quality_480')));
+    await tester.tap(find.byKey(const ValueKey('quality_480')));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(adRequests, 0);
+    expect(resolver.resolvedCalls.any((call) => call.contains('height=480')), isTrue);
+  });
+
+  testWidgets('selected quality uses the configured quality resolver', (
+    tester,
+  ) async {
+    final previewResolver = _MockResolver();
+    final qualityResolver = _MockResolver();
+    await openQualityOptions(
+      tester,
+      platformId: 'facebook',
+      resolver: previewResolver,
+      qualityResolver: qualityResolver,
+      showRewardedAd: (download) async {},
+    );
+    await tester.ensureVisible(find.byKey(const ValueKey('quality_480')));
+    await tester.tap(find.byKey(const ValueKey('quality_480')));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(previewResolver.resolvedCalls, isEmpty);
+    expect(
+      qualityResolver.resolvedCalls.any((call) => call.contains('height=480')),
+      isTrue,
+    );
+  });
+
+  testWidgets('higher video quality starts only after the reward callback', (
+    tester,
+  ) async {
+    final resolver = _MockResolver();
+    final adClosed = Completer<void>();
+    FutureOr<void> Function()? reward;
+    var adRequests = 0;
+    await openQualityOptions(
+      tester,
+      platformId: 'facebook',
+      resolver: resolver,
+      showRewardedAd: (download) {
+        adRequests++;
+        reward = download;
+        return adClosed.future;
+      },
+    );
+
+    await tester.ensureVisible(find.byKey(const ValueKey('quality_720')));
+    await tester.tap(find.byKey(const ValueKey('quality_720')));
+    await tester.pump();
+    expect(adRequests, 1);
+    expect(resolver.resolvedCalls, isEmpty);
+    expect(
+      tester.widget<FilledButton>(find.byKey(const ValueKey('quality_480'))).onPressed,
+      isNull,
+    );
+
+    unawaited(Future<void>.sync(reward!));
+    adClosed.complete();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(resolver.resolvedCalls.any((call) => call.contains('height=720')), isTrue);
+  });
+
+  testWidgets('audio marks higher bitrates and leaves 128 kbps free', (
+    tester,
+  ) async {
+    final resolver = _MockResolver();
+    var adRequests = 0;
+    await openQualityOptions(
+      tester,
+      platformId: 'mp3',
+      resolver: resolver,
+      showRewardedAd: (download) async {
+        adRequests++;
+      },
+    );
+
+    expect(find.text('Reklam İzle'), findsNWidgets(2));
+    await tester.ensureVisible(find.byKey(const ValueKey('quality_128')));
+    await tester.tap(find.byKey(const ValueKey('quality_128')));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(adRequests, 0);
+    expect(resolver.resolvedCalls.any((call) => call.contains('height=128')), isTrue);
+  });
+
+  testWidgets('higher audio quality uses the reward gate', (tester) async {
+    final resolver = _MockResolver();
+    var adRequests = 0;
+    await openQualityOptions(
+      tester,
+      platformId: 'mp3',
+      resolver: resolver,
+      showRewardedAd: (download) async {
+        adRequests++;
+        await download();
+      },
+    );
+    await tester.ensureVisible(find.byKey(const ValueKey('quality_192')));
+    await tester.tap(find.byKey(const ValueKey('quality_192')));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(adRequests, 1);
+    expect(resolver.resolvedCalls.any((call) => call.contains('height=192')), isTrue);
+  });
+
+  testWidgets('best audio quality requests 320 kbps', (tester) async {
+    final resolver = _MockResolver();
+    await openQualityOptions(
+      tester,
+      platformId: 'mp3',
+      resolver: resolver,
+      showRewardedAd: (download) async => download(),
+    );
+    await tester.ensureVisible(find.byKey(const ValueKey('quality_0')));
+    await tester.tap(find.byKey(const ValueKey('quality_0')));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(resolver.resolvedCalls.any((call) => call.contains('height=320')), isTrue);
+  });
+
+  testWidgets('closing a rewarded ad without a reward leaves download stopped', (
+    tester,
+  ) async {
+    final resolver = _MockResolver();
+    await openQualityOptions(
+      tester,
+      platformId: 'facebook',
+      resolver: resolver,
+      showRewardedAd: (download) async {},
+    );
+    await tester.ensureVisible(find.byKey(const ValueKey('quality_720')));
+    await tester.tap(find.byKey(const ValueKey('quality_720')));
+    await tester.pump();
+    expect(resolver.resolvedCalls, isEmpty);
+    expect(
+      tester.widget<FilledButton>(find.byKey(const ValueKey('quality_720'))).onPressed,
+      isNotNull,
+    );
   });
 
   testWidgets('tapping platform tile opens search modal and allows downloading specific quality directly', (

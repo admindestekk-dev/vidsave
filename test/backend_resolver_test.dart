@@ -225,6 +225,7 @@ void main() {
           'url': 'https://media.example/watch?v=789',
           'kind': 'video',
           'height': 720,
+          'maxHeight': 720,
         });
         return http.Response(
           jsonEncode({
@@ -249,6 +250,47 @@ void main() {
 
       expect(media.fileName, 'video_720p.mp4');
       client.close();
+    });
+
+    test('sends selected audio bitrate on every polling request', () async {
+      for (final bitrate in [128, 192, 320]) {
+        var requests = 0;
+        final client = MockClient((request) async {
+          requests++;
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(body['height'], bitrate);
+          expect(body['audioBitrate'], '${bitrate}K');
+          expect(body.containsKey('maxHeight'), isFalse);
+          if (requests == 1) {
+            return http.Response(
+              jsonEncode({'status': 'running', 'job': 'audio-job'}),
+              200,
+            );
+          }
+          expect(body['job'], 'audio-job');
+          return http.Response(
+            jsonEncode({
+              'status': 'ready',
+              'job': 'audio-job',
+              'url': '/download?job=audio-job',
+              'filename': 'track.mp3',
+            }),
+            200,
+          );
+        });
+        final resolver = BackendMediaResolver(
+          settingsStore: _MemoryBackendSettingsStore(settings),
+          client: client,
+          delay: (_) async {},
+        );
+        await resolver.resolve(
+          Uri.parse('https://media.example/watch'),
+          DownloadKind.audio,
+          height: bitrate,
+        );
+        expect(requests, 2);
+        client.close();
+      }
     });
 
     test('surfaces backend string errors', () async {

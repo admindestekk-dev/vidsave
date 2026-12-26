@@ -39,6 +39,7 @@ import 'admob_service.dart';
 import 'services/download_manager.dart';
 import 'services/micro_toast.dart';
 import 'services/review_service.dart';
+import 'services/status_saver_service.dart';
 import 'services/unified_download_engine.dart';
 import 'firebase_notification_service.dart';
 import 'services/app_update_service.dart';
@@ -341,6 +342,7 @@ class VidSaveHomePage extends StatefulWidget {
     this.backendSettingsStore,
     this.musicPlayerFactory,
     this.musicSourceResolver,
+    this.statusSaverRepository,
     this.promptExternalOverlayOnStartup = false,
   });
 
@@ -352,6 +354,7 @@ class VidSaveHomePage extends StatefulWidget {
   final MediaResolver? mediaResolver;
   final MediaDownloader? mediaDownloader;
   final BackendSettingsStore? backendSettingsStore;
+  final StatusSaverRepository? statusSaverRepository;
 
   @override
   State<VidSaveHomePage> createState() => _VidSaveHomePageState();
@@ -781,6 +784,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
               : const SizedBox.shrink(),
           _DownloadPage(
             resolver: _mediaResolver,
+            qualityResolver: widget.mediaResolver ?? _backendResolver,
             downloader: _mediaDownloader,
             onSearch: _searchInBrowser,
             musicPlayerFactory: widget.musicPlayerFactory,
@@ -791,7 +795,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
             downloader: _mediaDownloader,
           ),
           _statusSaverTabInitialized
-              ? const StatusSaverScreen()
+              ? StatusSaverScreen(repository: widget.statusSaverRepository)
               : const SizedBox.shrink(),
           MoreScreen(
             store: _backendSettingsStore,
@@ -805,9 +809,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
         mainAxisSize: MainAxisSize.min,
         children: [
           if (AdmobService.enableAds && _selectedIndex != _browserIndex)
-            const AdmobBannerWidget(
-              margin: EdgeInsets.only(top: 4, bottom: 12),
-            ),
+            const AdBannerWidget(),
           LayoutBuilder(
             builder: (context, constraints) {
               final items = [
@@ -883,6 +885,7 @@ class _TileDownloadState {
 class _DownloadPage extends StatefulWidget {
   const _DownloadPage({
     required this.resolver,
+    required this.qualityResolver,
     required this.downloader,
     required this.onSearch,
     this.musicPlayerFactory,
@@ -890,6 +893,7 @@ class _DownloadPage extends StatefulWidget {
   });
 
   final MediaResolver resolver;
+  final MediaResolver qualityResolver;
   final MediaDownloader downloader;
   final ValueChanged<String> onSearch;
   final AudioPlayerFactory? musicPlayerFactory;
@@ -1042,6 +1046,7 @@ class _DownloadPageState extends State<_DownloadPage> {
   }
 
   void _openPlatformModal(DownloadPlatform platform) {
+    unawaited(AdmobService.instance.preloadRewardedAd());
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1049,6 +1054,7 @@ class _DownloadPageState extends State<_DownloadPage> {
       builder: (ctx) => PlatformSearchDownloadModal(
         platform: platform,
         resolver: widget.resolver,
+        qualityResolver: widget.qualityResolver,
         downloader: widget.downloader,
       ),
     );
@@ -2385,13 +2391,18 @@ class PlatformSearchDownloadModal extends StatefulWidget {
     required this.platform,
     required this.resolver,
     required this.downloader,
+    this.qualityResolver,
     this.onDownloaded,
+    this.showRewardedAd,
   });
 
   final DownloadPlatform platform;
   final MediaResolver resolver;
+  final MediaResolver? qualityResolver;
   final MediaDownloader downloader;
   final ValueChanged<DownloadKind>? onDownloaded;
+  final Future<void> Function(FutureOr<void> Function() onRewardEarned)?
+  showRewardedAd;
 
   @override
   State<PlatformSearchDownloadModal> createState() =>
@@ -2404,6 +2415,7 @@ class _PlatformSearchDownloadModalState
   final _focusNode = FocusNode();
   bool _searching = false;
   bool _downloading = false;
+  bool _selectingQuality = false;
   int? _downloadingHeight;
   List<SearchResultItem> _searchResults = [];
   String? _downloadingUrl;
@@ -2440,7 +2452,7 @@ class _PlatformSearchDownloadModalState
     if (preview.qualities.isNotEmpty) {
       return [
         const VideoQuality(height: 0, label: 'En İyi Kalite (Önerilen)'),
-        ...preview.qualities,
+        ...preview.qualities.where((quality) => !quality.isBest),
       ];
     }
     return const [
@@ -2663,7 +2675,23 @@ class _PlatformSearchDownloadModalState
     }
   }
 
-  Future<void> _startDownloadQuality(VideoQuality quality) async {
+  int _freeQualityIndex(List<VideoQuality> qualities) {
+    var lowestIndex = -1;
+    for (var i = 0; i < qualities.length; i++) {
+      if (qualities[i].height > 0 &&
+          (lowestIndex < 0 ||
+              qualities[i].height < qualities[lowestIndex].height)) {
+        lowestIndex = i;
+      }
+    }
+    return lowestIndex < 0 ? 0 : lowestIndex;
+  }
+
+  Future<void> _startDownloadQuality(
+    VideoQuality quality, {
+    required bool requiresAd,
+  }) async {
+    if (_selectingQuality || _downloading) return;
     final rawText = _controller.text.trim();
     if (rawText.isEmpty) return;
 
@@ -2687,7 +2715,29 @@ class _PlatformSearchDownloadModalState
       return;
     }
 
-    await _executeDownloadQuality(quality, text, parsed, isUrl);
+    if (!requiresAd) {
+      await _executeDownloadQuality(quality, text, parsed, isUrl);
+      return;
+    }
+
+    setState(() => _selectingQuality = true);
+    try {
+      Future<void> startDownload() async {
+        if (!mounted) return;
+        await _executeDownloadQuality(quality, text, parsed, isUrl);
+      }
+
+      final showRewardedAd = widget.showRewardedAd;
+      if (showRewardedAd != null) {
+        await showRewardedAd(startDownload);
+      } else {
+        await AdmobService.instance.showRewardedAdOrBypass(
+          onRewardEarned: startDownload,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _selectingQuality = false);
+    }
   }
 
   Future<void> _executeDownloadQuality(
@@ -2728,12 +2778,16 @@ class _PlatformSearchDownloadModalState
         : '${widget.platform.localizedLabel(context)} (${quality.label})';
 
     try {
-      final height = quality.height > 0 ? quality.height : null;
+      final height = quality.height > 0
+          ? quality.height
+          : (widget.platform.isAudio ? 320 : null);
       final file = await UnifiedDownloadEngine.instance.download(
         rawUrl: cleanText,
         type: widget.platform.isAudio ? 'mp3' : 'video',
         preferredTitle: modalDisplayTitle,
         height: height,
+        showDownloadInterstitial: false,
+        usePriorityCredits: false,
         onProgress: (received, total, progress, speed, status) {
           if (!mounted) return;
           final speedText = speed.isNotEmpty ? ' ($speed)' : '';
@@ -2743,6 +2797,7 @@ class _PlatformSearchDownloadModalState
           });
         },
         fallbackResolver: widget.resolver,
+        qualityResolver: widget.qualityResolver,
         fallbackDownloader: widget.downloader,
       );
       widget.onDownloaded?.call(kind);
@@ -3376,7 +3431,10 @@ class _PlatformSearchDownloadModalState
                 ),
               ),
               const SizedBox(height: 12),
-              ..._qualitiesFor(_preview!).map((quality) {
+              ..._qualitiesFor(_preview!).asMap().entries.map((entry) {
+                final quality = entry.value;
+                final requiresAd =
+                    entry.key != _freeQualityIndex(_qualitiesFor(_preview!));
                 final isCurrentDownloading =
                     _downloading && _downloadingHeight == quality.height;
                 final sizeStr =
@@ -3473,6 +3531,17 @@ class _PlatformSearchDownloadModalState
                                   color: Color(0xFF87949D),
                                 ),
                               ),
+                            if (requiresAd)
+                              const Row(
+                                children: [
+                                  Icon(Icons.ondemand_video_rounded, size: 14),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'Reklam İzle',
+                                    style: TextStyle(fontSize: 11),
+                                  ),
+                                ],
+                              ),
                           ],
                         ),
                       ),
@@ -3513,9 +3582,12 @@ class _PlatformSearchDownloadModalState
                             )
                           : FilledButton.icon(
                               key: ValueKey('quality_${quality.height}'),
-                              onPressed: _downloading
+                              onPressed: _downloading || _selectingQuality
                                   ? null
-                                  : () => _startDownloadQuality(quality),
+                                  : () => _startDownloadQuality(
+                                      quality,
+                                      requiresAd: requiresAd,
+                                    ),
                               style: FilledButton.styleFrom(
                                 backgroundColor: primaryColor,
                                 foregroundColor: Colors.white,

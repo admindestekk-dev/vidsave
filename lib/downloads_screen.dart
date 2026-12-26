@@ -406,15 +406,15 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     },
                   ),
           ),
-          if (AdmobService.enableAds)
-            const SafeArea(
-              top: false,
-              child: AdmobBannerWidget(
-                margin: EdgeInsets.only(top: 4, bottom: 6),
-              ),
-            ),
         ],
       ),
+      bottomNavigationBar: AdmobService.enableAds
+          ? const SafeArea(
+              top: false,
+              bottom: false,
+              child: AdBannerWidget(respectBottomSafeArea: true),
+            )
+          : null,
     );
   }
 

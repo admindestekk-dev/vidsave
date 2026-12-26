@@ -12,12 +12,304 @@ import 'package:vid_downloader_app/services/pro_server_reward_service.dart';
 import 'package:vid_downloader_app/services/unified_download_engine.dart';
 import 'package:vid_downloader_app/widgets/pro_server_reward_card.dart';
 
+class _LoadError extends Fake implements LoadAdError {}
+
+class _Interstitial extends Fake implements InterstitialAd {
+  @override
+  FullScreenContentCallback<InterstitialAd>? fullScreenContentCallback;
+
+  @override
+  Future<void> show() async {}
+
+  @override
+  Future<void> dispose() async {}
+}
+
+class _Rewarded extends Fake implements RewardedAd {
+  bool disposed = false;
+
+  @override
+  FullScreenContentCallback<RewardedAd>? fullScreenContentCallback;
+
+  @override
+  Future<void> show({required OnUserEarnedRewardCallback onUserEarnedReward}) async {}
+
+  @override
+  Future<void> dispose() async {
+    disposed = true;
+  }
+}
+
+class _AppOpen extends Fake implements AppOpenAd {
+  bool disposed = false;
+
+  @override
+  FullScreenContentCallback<AppOpenAd>? fullScreenContentCallback;
+
+  @override
+  Future<void> show() async {}
+
+  @override
+  Future<void> dispose() async {
+    disposed = true;
+  }
+}
+
+class _TestAdmobService extends AdmobService {
+  _TestAdmobService(super.now, super.interstitial, super.rewarded, super.appOpen)
+      : super.forTesting();
+
+  @override
+  bool get isRunningInTest => false;
+}
+
+class _LoadHarness {
+  Duration now = Duration.zero;
+  final interstitial = <InterstitialAdLoadCallback>[];
+  final rewarded = <RewardedAdLoadCallback>[];
+  final appOpen = <AppOpenAdLoadCallback>[];
+  late final AdmobService service = _TestAdmobService(
+    () => now,
+    (callback) async => interstitial.add(callback),
+    (callback) async => rewarded.add(callback),
+    (callback) async => appOpen.add(callback),
+  );
+
+  Future<void> loadAll() async {
+    await service.loadInterstitialAd();
+    await service.loadRewardedAd();
+    await service.loadAppOpenAd();
+  }
+
+  void failAll() {
+    final error = _LoadError();
+    interstitial.last.onAdFailedToLoad(error);
+    rewarded.last.onAdFailedToLoad(error);
+    appOpen.last.onAdFailedToLoad(error);
+  }
+
+  Future<void> advance(WidgetTester tester, int seconds) async {
+    now += Duration(seconds: seconds);
+    await tester.pump(Duration(seconds: seconds));
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('AdmobService Architecture Tests', () {
     setUp(() async {
       SharedPreferences.setMockInitialValues({});
+    });
+
+    test('debug banner requests the official Google test unit', () {
+      expect(
+        AdmobService.bannerAdUnitId,
+        'ca-app-pub-3940256099942544/6300978111',
+      );
+    });
+
+    testWidgets('deduplicates in-flight and already loaded requests per ad type', (
+      tester,
+    ) async {
+      final harness = _LoadHarness();
+      await harness.loadAll();
+      await harness.loadAll();
+      expect(harness.interstitial, hasLength(1));
+      expect(harness.rewarded, hasLength(1));
+      expect(harness.appOpen, hasLength(1));
+
+      harness.interstitial.single.onAdLoaded(_Interstitial());
+      harness.rewarded.single.onAdLoaded(_Rewarded());
+      harness.appOpen.single.onAdLoaded(_AppOpen());
+      await harness.loadAll();
+      expect(harness.interstitial, hasLength(1));
+      expect(harness.rewarded, hasLength(1));
+      expect(harness.appOpen, hasLength(1));
+      harness.service.dispose();
+    });
+
+    testWidgets('retries each ad after 30, 60 and at most 120 seconds', (
+      tester,
+    ) async {
+      final harness = _LoadHarness();
+      await harness.service.loadInterstitialAd();
+      harness.interstitial.single.onAdFailedToLoad(_LoadError());
+      await harness.service.loadRewardedAd();
+      await harness.service.loadAppOpenAd();
+      harness.rewarded.single.onAdFailedToLoad(_LoadError());
+      harness.appOpen.single.onAdFailedToLoad(_LoadError());
+
+      for (final (delay, count) in [(30, 2), (60, 3), (120, 4), (120, 5)]) {
+        await harness.loadAll();
+        await harness.advance(tester, delay - 1);
+        await harness.loadAll();
+        expect(harness.interstitial, hasLength(count - 1));
+        expect(harness.rewarded, hasLength(count - 1));
+        expect(harness.appOpen, hasLength(count - 1));
+        await harness.advance(tester, 1);
+        expect(harness.interstitial, hasLength(count));
+        expect(harness.rewarded, hasLength(count));
+        expect(harness.appOpen, hasLength(count));
+        if (count < 5) harness.failAll();
+      }
+      harness.service.dispose();
+    });
+
+    testWidgets('success resets retry delay and consumed ads wait 15 seconds', (
+      tester,
+    ) async {
+      final previousState = tester.binding.lifecycleState;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      addTearDown(() {
+        if (previousState != null) {
+          tester.binding.handleAppLifecycleStateChanged(previousState);
+        }
+      });
+      final harness = _LoadHarness();
+      await harness.service.loadInterstitialAd();
+      harness.interstitial.last.onAdFailedToLoad(_LoadError());
+      await harness.advance(tester, 30);
+      harness.interstitial.last.onAdFailedToLoad(_LoadError());
+      await harness.advance(tester, 60);
+      final ad = _Interstitial();
+      harness.interstitial.last.onAdLoaded(ad);
+
+      final shown = harness.service.showInterstitialAd();
+      await tester.pump();
+      expect(await shown, isTrue);
+      ad.fullScreenContentCallback!.onAdDismissedFullScreenContent!(ad);
+      await harness.advance(tester, 14);
+      expect(harness.interstitial, hasLength(3));
+      await harness.advance(tester, 1);
+      expect(harness.interstitial, hasLength(4));
+
+      harness.interstitial.last.onAdFailedToLoad(_LoadError());
+      await harness.advance(tester, 29);
+      expect(harness.interstitial, hasLength(4));
+      await harness.advance(tester, 1);
+      expect(harness.interstitial, hasLength(5));
+      harness.service.dispose();
+    });
+
+    testWidgets('rewarded callers fail promptly during backoff', (tester) async {
+      final harness = _LoadHarness();
+      var failures = 0;
+      await harness.service.loadRewardedAd(onFailed: () => failures++);
+      await harness.service.loadRewardedAd(onFailed: () => failures++);
+      expect(harness.rewarded, hasLength(1));
+      harness.rewarded.single.onAdFailedToLoad(_LoadError());
+      expect(failures, 2);
+
+      await harness.service.loadRewardedAd(onFailed: () => failures++);
+      expect(failures, 3);
+      expect(harness.rewarded, hasLength(1));
+      await harness.advance(tester, 30);
+      expect(harness.rewarded, hasLength(2));
+      harness.service.dispose();
+    });
+
+    testWidgets('an asynchronous load exception also observes backoff', (
+      tester,
+    ) async {
+      var now = Duration.zero;
+      var requests = 0;
+      var failures = 0;
+      final service = _TestAdmobService(
+        () => now,
+        (_) async {},
+        (_) async {
+          requests++;
+          throw StateError('Load failed');
+        },
+        (_) async {},
+      );
+      await service.loadRewardedAd(onFailed: () => failures++);
+      await service.loadRewardedAd(onFailed: () => failures++);
+      expect(requests, 1);
+      expect(failures, 2);
+      now += const Duration(seconds: 29);
+      await tester.pump(const Duration(seconds: 29));
+      expect(requests, 1);
+      now += const Duration(seconds: 1);
+      await tester.pump(const Duration(seconds: 1));
+      expect(requests, 2);
+      service.dispose();
+      await tester.pump(const Duration(seconds: 60));
+    });
+
+    testWidgets('app-open display lock survives scheduled reloads', (
+      tester,
+    ) async {
+      final previousState = tester.binding.lifecycleState;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      addTearDown(() {
+        if (previousState != null) {
+          tester.binding.handleAppLifecycleStateChanged(previousState);
+        }
+      });
+      final harness = _LoadHarness();
+      await harness.service.loadAppOpenAd();
+      final ad = _AppOpen();
+      harness.appOpen.single.onAdLoaded(ad);
+      final shown = harness.service.showAppOpenAdIfAvailable();
+      await tester.pump();
+      expect(await shown, isTrue);
+      expect(await harness.service.showAppOpenAdIfAvailable(), isFalse);
+      ad.fullScreenContentCallback!.onAdDismissedFullScreenContent!(ad);
+      await harness.advance(tester, 14);
+      expect(harness.appOpen, hasLength(1));
+      await harness.advance(tester, 1);
+      expect(harness.appOpen, hasLength(2));
+      harness.service.dispose();
+    });
+
+    testWidgets('consumed rewarded ads wait 15 seconds before reloading', (
+      tester,
+    ) async {
+      final previousState = tester.binding.lifecycleState;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      addTearDown(() {
+        if (previousState != null) {
+          tester.binding.handleAppLifecycleStateChanged(previousState);
+        }
+      });
+      final harness = _LoadHarness();
+      await harness.service.loadRewardedAd();
+      final ad = _Rewarded();
+      harness.rewarded.single.onAdLoaded(ad);
+      var downloads = 0;
+      final shown = harness.service.showRewardedAdOrBypass(
+        onRewardEarned: () => downloads++,
+      );
+      await tester.pump();
+      ad.fullScreenContentCallback!.onAdDismissedFullScreenContent!(ad);
+      await shown;
+      expect(downloads, 0);
+      await harness.advance(tester, 14);
+      expect(harness.rewarded, hasLength(1));
+      await harness.advance(tester, 1);
+      expect(harness.rewarded, hasLength(2));
+      harness.service.dispose();
+    });
+
+    testWidgets('dispose prevents delayed retries and disposes late ads', (
+      tester,
+    ) async {
+      final harness = _LoadHarness();
+      await harness.loadAll();
+      harness.interstitial.last.onAdFailedToLoad(_LoadError());
+      harness.service.dispose();
+      final rewarded = _Rewarded();
+      final appOpen = _AppOpen();
+      harness.rewarded.last.onAdLoaded(rewarded);
+      harness.appOpen.last.onAdLoaded(appOpen);
+      expect(rewarded.disposed, isTrue);
+      expect(appOpen.disposed, isTrue);
+      await harness.advance(tester, 120);
+      expect(harness.interstitial, hasLength(1));
+      expect(harness.rewarded, hasLength(1));
+      expect(harness.appOpen, hasLength(1));
     });
 
     test('lets UMP decide whether a consent form is required', () async {
@@ -151,19 +443,19 @@ void main() {
       expect(rewards, 0);
     }, skip: AdmobService.enableAds);
 
-    testWidgets('AdmobBannerWidget renders SizedBox.shrink in test environment', (tester) async {
+    testWidgets('AdBannerWidget renders SizedBox.shrink in test environment', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
           home: Scaffold(
-            body: Center(child: AdmobBannerWidget()),
+            body: Center(child: AdBannerWidget()),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      expect(find.byType(AdmobBannerWidget), findsOneWidget);
+      expect(find.byType(AdBannerWidget), findsOneWidget);
       expect(find.byType(AdWidget), findsNothing);
-      expect(tester.getSize(find.byType(AdmobBannerWidget)), Size.zero);
+      expect(tester.getSize(find.byType(AdBannerWidget)), Size.zero);
     });
 
     testWidgets('AdmobNativeAdWidget renders SizedBox.shrink in test environment', (tester) async {

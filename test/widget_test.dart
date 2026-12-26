@@ -10,6 +10,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:video_player/video_player.dart';
 
 import 'package:vid_downloader_app/batch_download_screen.dart';
+import 'package:vid_downloader_app/admob_banner_widget.dart';
 import 'package:vid_downloader_app/download_platforms.dart';
 import 'package:vid_downloader_app/media_library.dart';
 import 'package:vid_downloader_app/backend_settings.dart';
@@ -23,6 +24,7 @@ import 'package:vid_downloader_app/more_screen.dart';
 import 'package:vid_downloader_app/music_player.dart';
 import 'package:vid_downloader_app/screens/onboarding_screen.dart';
 import 'package:vid_downloader_app/screens/private_vault_screen.dart';
+import 'package:vid_downloader_app/services/status_saver_service.dart';
 import 'package:vid_downloader_app/video_player_screen.dart';
 import 'package:vid_downloader_app/welcome_screen.dart';
 import 'package:vid_downloader_app/app_localizations.dart';
@@ -90,6 +92,43 @@ void main() {
       expect(image, findsOneWidget);
       expect(find.descendant(of: logo, matching: find.text(letters)), findsNothing);
     }
+
+  });
+
+  testWidgets('home and status tabs keep the banner above navigation', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: VidSaveHomePage(
+          library: const _TestMediaLibrary(),
+          backendSettingsStore: const _EmptyBackendSettingsStore(),
+          statusSaverRepository: _FakeStatusSaverRepository(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    void expectBannerAboveNavigation() {
+      final scaffold = tester.widget<Scaffold>(
+        find.descendant(
+          of: find.byType(VidSaveHomePage),
+          matching: find.byType(Scaffold),
+        ).first,
+      );
+      final footer = scaffold.bottomNavigationBar! as Column;
+      expect(footer.children.first, isA<AdBannerWidget>());
+      expect(footer.children[1], isA<LayoutBuilder>());
+      final banner = footer.children.first as AdBannerWidget;
+      final margin = banner.margin.resolve(TextDirection.ltr);
+      expect(margin.top, inInclusiveRange(8, 12));
+      expect(margin.bottom, inInclusiveRange(8, 12));
+    }
+
+    expectBannerAboveNavigation();
+    tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar)).onTap!(3);
+    await tester.pumpAndSettle();
+    expectBannerAboveNavigation();
   });
 
   testWidgets('quick download searches in browser tab', (tester) async {
@@ -787,6 +826,11 @@ class _FakeMusicPlayer implements MusicPlayerController {
     await _durationController.close();
     await _completeController.close();
   }
+}
+
+class _FakeStatusSaverRepository extends Fake implements StatusSaverRepository {
+  @override
+  Future<String?> loadGrantedFolderUri() async => null;
 }
 
 class _EmptyBackendSettingsStore implements BackendSettingsStore {
