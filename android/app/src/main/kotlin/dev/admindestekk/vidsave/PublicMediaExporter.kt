@@ -97,15 +97,20 @@ object PublicMediaExporter {
             try {
                 val uri = Uri.parse(sourceUri)
                 require(uri.scheme == "content") { "Durum dosyası URI biçimi geçersiz." }
-                require(mimeType.startsWith("image/") || mimeType.startsWith("video/")) {
-                    "Yalnızca resim ve video dosyaları galeriye kaydedilebilir."
-                }
                 val name = requestedName.substringAfterLast('/').substringAfterLast('\\')
                     .takeIf { it.isNotBlank() } ?: "status"
-                val location = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    exportStatusWithMediaStore(appContext, uri, name, mimeType)
+                val resolvedMimeType = if (name.endsWith(".mp4", ignoreCase = true)) {
+                    "video/mp4"
                 } else {
-                    exportStatusLegacy(appContext, uri, name, mimeType)
+                    mimeType
+                }
+                require(resolvedMimeType.startsWith("image/") || resolvedMimeType.startsWith("video/")) {
+                    "Yalnızca resim ve video dosyaları galeriye kaydedilebilir."
+                }
+                val location = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    exportStatusWithMediaStore(appContext, uri, name, resolvedMimeType)
+                } else {
+                    exportStatusLegacy(appContext, uri, name, resolvedMimeType)
                 }
                 mainHandler.post { result.success(location) }
             } catch (error: Exception) {
@@ -238,7 +243,10 @@ object PublicMediaExporter {
         }
     }
 
-    private fun directoryFor(mimeType: String): String = when {
+    private fun directoryFor(name: String, mimeType: String): String = when {
+        name.endsWith(".mp4", ignoreCase = true) -> "${Environment.DIRECTORY_MOVIES}/VidSave"
+        name.endsWith(".mp3", ignoreCase = true) ||
+            name.endsWith(".m4a", ignoreCase = true) -> "${Environment.DIRECTORY_MUSIC}/VidSave"
         mimeType.startsWith("video/") -> "${Environment.DIRECTORY_DOWNLOADS}/VidSave/Video"
         mimeType.startsWith("audio/") -> "${Environment.DIRECTORY_DOWNLOADS}/VidSave/Mp3"
         mimeType.startsWith("image/") -> "${Environment.DIRECTORY_DOWNLOADS}/VidSave/Photo"
@@ -247,8 +255,13 @@ object PublicMediaExporter {
 
     private fun exportWithMediaStore(context: Context, source: File, name: String, mimeType: String): String {
         val resolver = context.contentResolver
-        val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
-        val relativePath = "${directoryFor(mimeType)}/"
+        val collection = when {
+            name.endsWith(".mp4", ignoreCase = true) -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            name.endsWith(".mp3", ignoreCase = true) ||
+                name.endsWith(".m4a", ignoreCase = true) -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        }
+        val relativePath = "${directoryFor(name, mimeType)}/"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, uniqueMediaStoreName(context, collection, name, relativePath))
             put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
@@ -373,7 +386,7 @@ object PublicMediaExporter {
 
     @Suppress("DEPRECATION")
     private fun exportLegacy(context: Context, source: File, name: String, mimeType: String): String {
-        val relativePath = directoryFor(mimeType)
+        val relativePath = directoryFor(name, mimeType)
         val directory = File(
             Environment.getExternalStoragePublicDirectory(relativePath.substringBefore('/')),
             relativePath.substringAfter('/'),

@@ -1811,6 +1811,8 @@ class _MediaLibraryPageState extends State<_MediaLibraryPage> {
               '/storage/emulated/0/VidSave/Mp3',
               '/storage/emulated/0/Download/VidSave',
               '/storage/emulated/0/Download',
+              '/storage/emulated/0/Movies/VidSave',
+              '/storage/emulated/0/Music/VidSave',
               '/storage/emulated/0/Music',
             ]) {
               final d = Directory(p);

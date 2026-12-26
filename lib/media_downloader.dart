@@ -1497,16 +1497,17 @@ class MediaDownloader {
     }
   }
 
-  /// Writes videos and audio to their public Download/VidSave folders on Android.
+  /// Publishes by filename extension: MP4 to Movies and MP3/M4A to Music.
   static Future<bool> exportToPublicDownloads(File file) async {
     if (!Platform.isAndroid) return false;
     try {
       if (!await file.exists()) {
         throw FileSystemException('İndirilen dosya bulunamadı.', file.path);
       }
+      final fileName = file.uri.pathSegments.last;
       final savedUri = await _publicDownloadsChannel.invokeMethod<String>(
         'saveToDownloads',
-        {'sourcePath': file.path, 'fileName': file.uri.pathSegments.last},
+        {'sourcePath': file.path, 'fileName': fileName},
       );
       if (savedUri == null || savedUri.isEmpty) {
         throw StateError('Android medya deposu kayıt konumu döndürmedi.');

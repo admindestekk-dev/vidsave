@@ -437,8 +437,7 @@ class UnifiedDownloadEngine {
 
           DownloadManager.instance.completeTask(taskId);
 
-          // Keep the file available to other apps, including the phone's
-          // shared Downloads folder, as well as in VidSave's own library.
+          // Keep a public copy available to other apps as well as the library.
           await MediaDownloader.publishToMediaStore(downloadedFile);
 
           // İndirme bitince sesli onay bildirimi fırlat

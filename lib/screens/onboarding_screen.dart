@@ -257,8 +257,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                           ? 'Formatı Seç ve İndir'
                           : 'Select Format & Download',
                       description: isTurkish
-                          ? 'Sunulan seçeneklerden video veya MP3 biçimini ve kaliteyi belirleyip indirmeyi başlat. Dosyan uygulamadaki İndirilenler bölümünde görünür; Android’de ayrıca İndirilenler/VidSave klasörüne kaydedilir.'
-                          : 'Choose video or MP3 and select an available quality to start. Your file appears in the app’s Downloads section and is also saved to Downloads/VidSave on Android.',
+                          ? 'Sunulan seçeneklerden video veya MP3 biçimini ve kaliteyi belirleyip indirmeyi başlat. Dosyan uygulamadaki İndirilenler bölümünde görünür; Android’de MP4 videolar Movies/VidSave, MP3 dosyaları Music/VidSave klasörüne de kaydedilir.'
+                          : 'Choose video or MP3 and select an available quality to start. Your file appears in the app’s Downloads section; on Android, MP4 videos are also saved to Movies/VidSave and MP3 files to Music/VidSave.',
                       illustration: _buildStepIllustration3(isTurkish),
                     ),
 
