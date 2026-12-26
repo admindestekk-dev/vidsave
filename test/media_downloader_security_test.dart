@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:vid_downloader_app/download_exception_handler.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
 import 'package:vid_downloader_app/remote_config_service.dart';
@@ -21,6 +23,48 @@ void main() {
         await tempDir.delete(recursive: true);
       }
       RemoteConfigService.instance.clearOverrides();
+    });
+
+    test('backend video and audio requests retain the key without redirects', () async {
+      for (final extension in ['mp4', 'mp3']) {
+        final methods = <String>[];
+        final dio = Dio();
+        dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+          methods.add(options.method);
+          expect(options.headers['X-Api-Key'], 'test-key');
+          expect(options.followRedirects, isFalse);
+          if (options.method == 'HEAD') {
+            handler.resolve(Response(requestOptions: options, statusCode: 405));
+          } else {
+            handler.reject(DioException(requestOptions: options));
+          }
+        }));
+        final client = MockClient((request) async {
+          methods.add(request.method);
+          expect(request.headers['X-Api-Key'], 'test-key');
+          expect(request.followRedirects, isFalse);
+          return http.Response('unauthorized', 401);
+        });
+        final downloader = MediaDownloader(
+          dioClient: dio,
+          client: client,
+          directoryProvider: () async => tempDir,
+        );
+        await expectLater(
+          downloader.download(
+            ResolvedMedia(
+              url: Uri.parse('https://backend.example/download?job=1'),
+              fileName: 'media.$extension',
+              downloadHeaders: const {'X-Api-Key': 'test-key'},
+            ),
+            publishToMediaStore: false,
+          ),
+          throwsA(isA<MediaDownloadException>()),
+        );
+        expect(methods, ['HEAD', 'GET', 'GET']);
+        client.close();
+        dio.close();
+      }
     });
 
     test('1. Aşama: HEAD isteğinde text/html veya application/json döndüğünde indirmeyi abort eder ve MediaVerificationException fırlatır', () async {

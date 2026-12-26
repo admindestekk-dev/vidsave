@@ -100,6 +100,7 @@ void main() {
       var requests = 0;
       final client = MockClient((request) async {
         requests++;
+        expect(request.headers['X-Api-Key'], 'secret');
         final body = jsonDecode(request.body) as Map<String, dynamic>;
         if (requests == 1) {
           expect(body.containsKey('job'), isFalse);
@@ -221,6 +222,7 @@ void main() {
 
     test('resolve passes chosen height parameter to backend', () async {
       final client = MockClient((request) async {
+        expect(request.headers['X-Api-Key'], 'secret');
         expect(jsonDecode(request.body), {
           'url': 'https://media.example/watch?v=789',
           'kind': 'video',
@@ -257,6 +259,7 @@ void main() {
         var requests = 0;
         final client = MockClient((request) async {
           requests++;
+          expect(request.headers['X-Api-Key'], 'secret');
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           expect(body['height'], bitrate);
           expect(body['audioBitrate'], '${bitrate}K');

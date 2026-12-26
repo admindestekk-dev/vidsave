@@ -1,10 +1,24 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vid_downloader_app/app_dio.dart';
+import 'package:vid_downloader_app/backend_settings.dart';
 import 'package:vid_downloader_app/download_exception_handler.dart';
 import 'package:vid_downloader_app/media_downloader.dart';
 import 'package:vid_downloader_app/remote_config_service.dart';
 import 'package:vid_downloader_app/universal_scraper.dart';
+
+class _BackendStore implements BackendSettingsStore {
+  const _BackendStore();
+
+  @override
+  Future<BackendSettings> load() async => const BackendSettings(
+    baseUrl: 'https://api.vidsave.fake',
+    apiKey: 'test-key',
+  );
+
+  @override
+  Future<void> save(BackendSettings settings) async {}
+}
 
 void main() {
   group('1. Global Kazıyıcı Motor Yapılandırması (universal_scraper.dart)', () {
@@ -749,9 +763,55 @@ void main() {
   });
 
   group('5. Firebase Remote Config & Dinamik Regex & Backend Fallback Testleri', () {
+    test('fallback authenticates backend requests and only backend downloads', () async {
+      final dio = Dio();
+      var downloadUrl = '/download?job=1';
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+        expect(options.uri.toString(), 'https://api.vidsave.fake/api/resolve');
+        expect(options.headers['X-Api-Key'], 'test-key');
+        expect(options.followRedirects, isFalse);
+        handler.resolve(Response(
+          requestOptions: options,
+          statusCode: 200,
+          data: {'status': 'ready', 'url': downloadUrl},
+        ));
+      }));
+      final scraper = UniversalScraper(
+        dioClient: dio,
+        settingsStore: const _BackendStore(),
+      );
+      addTearDown(scraper.dispose);
+
+      for (final kind in [DownloadKind.video, DownloadKind.audio]) {
+        final media = await scraper.extractWithBackendFallback(
+          Uri.parse('https://media.example/watch'),
+          kind,
+          backupApiUrl: 'https://api.vidsave.fake',
+        );
+        expect(media.downloadHeaders['X-Api-Key'], 'test-key');
+      }
+
+      downloadUrl = 'https://cdn.example/video.mp4';
+      final media = await scraper.extractWithBackendFallback(
+        Uri.parse('https://media.example/watch'),
+        DownloadKind.video,
+        backupApiUrl: 'https://api.vidsave.fake',
+      );
+      expect(media.downloadHeaders.containsKey('X-Api-Key'), isFalse);
+
+      await expectLater(
+        scraper.extractWithBackendFallback(
+          Uri.parse('https://media.example/watch'),
+          DownloadKind.video,
+          backupApiUrl: 'https://other.example',
+        ),
+        throwsA(isA<MediaResolverException>()),
+      );
+    });
+
     test('Görsel dönen video akışı ve yedek görsel reddedilir', () async {
       final dio = Dio();
-      final scraper = UniversalScraper(dioClient: dio);
+      final scraper = UniversalScraper(dioClient: dio, settingsStore: const _BackendStore());
       RemoteConfigService.instance.setOverride(
         'backup_api_url',
         'https://api.vidsave.fake/backend',
@@ -810,7 +870,7 @@ void main() {
 
     test('Lokal motor ve regex fallback başarısız olursa backup_api_url Python backend devreye girer', () async {
       final dio = Dio();
-      final scraper = UniversalScraper(dioClient: dio);
+      final scraper = UniversalScraper(dioClient: dio, settingsStore: const _BackendStore());
 
       RemoteConfigService.instance.setOverride('backup_api_url', 'https://api.vidsave.fake/backend');
 
@@ -858,7 +918,7 @@ void main() {
 
     test('3 Aşamalı Güvenlik Kalkanı: HEAD yanıtında text/html tespit edildiğinde yedek hat devreye girer', () async {
       final dio = Dio();
-      final scraper = UniversalScraper(dioClient: dio);
+      final scraper = UniversalScraper(dioClient: dio, settingsStore: const _BackendStore());
 
       RemoteConfigService.instance.setOverride('backup_api_url', 'https://api.vidsave.fake/backend');
 
@@ -920,7 +980,7 @@ void main() {
 
     test('Küçük medya yanıtı yerel çözüm yerine yedek backend kullanır', () async {
       final dio = Dio();
-      final scraper = UniversalScraper(dioClient: dio);
+      final scraper = UniversalScraper(dioClient: dio, settingsStore: const _BackendStore());
       RemoteConfigService.instance.setOverride('backup_api_url', 'https://api.vidsave.fake');
       addTearDown(() => RemoteConfigService.instance.clearOverrides());
       dio.interceptors.add(InterceptorsWrapper(onRequest: (opts, handler) {

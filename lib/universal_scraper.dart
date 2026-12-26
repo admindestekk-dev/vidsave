@@ -172,9 +172,11 @@ class UniversalScraper {
     yt_exp.YoutubeExplode? youtubeExplode,
     UniversalCookieManager? cookieManager,
     MediaResolver? backendResolver,
+    BackendSettingsStore? settingsStore,
   }) : _cookieManager = cookieManager ?? UniversalCookieManager(),
+       _settingsStore = settingsStore ?? SecureBackendSettingsStore(),
        _backendResolver = backendResolver ?? BackendMediaResolver(
-         settingsStore: SecureBackendSettingsStore(),
+         settingsStore: settingsStore ?? SecureBackendSettingsStore(),
        ),
        _yt = youtubeExplode ?? yt_exp.YoutubeExplode() {
     _dio = dioClient ?? _createConfiguredDio();
@@ -192,6 +194,7 @@ class UniversalScraper {
   final yt_exp.YoutubeExplode _yt;
   final UniversalCookieManager _cookieManager;
   final MediaResolver _backendResolver;
+  final BackendSettingsStore _settingsStore;
 
   Dio get dio => _dio;
   yt_exp.YoutubeExplode get yt => _yt;
@@ -1622,6 +1625,17 @@ class UniversalScraper {
     String? audioEffect,
   }) async {
     final baseUri = Uri.parse(evrenselTemizUrlShield(backupApiUrl));
+    final settings = await _settingsStore.load();
+    if (!settings.isConfigured || baseUri.origin != settings.baseUri.origin) {
+      throw const MediaResolverException(
+        'Yedek backend adresi kayıtlı backend adresiyle eşleşmiyor.',
+      );
+    }
+    if (settings.apiKey.isEmpty) {
+      throw const MediaResolverException(
+        'Backend API anahtarı eksik. Ayarlar sekmesinden anahtarı girin.',
+      );
+    }
     final body = <String, dynamic>{
       'url': source.toString(),
       'kind': kind == DownloadKind.audio ? 'audio' : 'video',
@@ -1639,7 +1653,9 @@ class UniversalScraper {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
           'User-Agent': kUniversalDesktopUserAgent,
+          'X-Api-Key': settings.apiKey,
         },
+        followRedirects: false,
       ),
     );
 
@@ -1663,6 +1679,8 @@ class UniversalScraper {
           fileName: '${_sanitizeFileName(title)}$ext',
           downloadHeaders: {
             'User-Agent': kUniversalDesktopUserAgent,
+            if (effectiveUrl.origin == baseUri.origin)
+              'X-Api-Key': settings.apiKey,
           },
         );
       }

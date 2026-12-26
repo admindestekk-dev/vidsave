@@ -1144,6 +1144,9 @@ class MediaDownloader {
       ...headers,
     };
     browserHeaders.remove('Content-Type');
+    final hasApiKey = browserHeaders.keys.any(
+      (name) => name.toLowerCase() == 'x-api-key',
+    );
 
     // Dinamik platform taklidi: Hedef alan adına göre Referer ve Origin ayarlanır
     final host = effectiveUri.host.toLowerCase();
@@ -1200,7 +1203,7 @@ class MediaDownloader {
             effectiveUri.toString(),
             options: dio.Options(
               headers: browserHeaders,
-              followRedirects: true,
+              followRedirects: !hasApiKey,
               validateStatus: (status) => status != null && status < 500,
             ),
           )
@@ -1307,7 +1310,7 @@ class MediaDownloader {
             file.path,
             options: dio.Options(
               headers: browserHeaders,
-              followRedirects: true,
+              followRedirects: !hasApiKey,
               validateStatus: (status) =>
                   status != null && status >= 200 && status < 300,
             ),
@@ -1373,6 +1376,7 @@ class MediaDownloader {
 
     // 2. İkincil / Yedek İndirme Akışı (HTTP Client Streaming): Aynı başlık ve çerez maskesi ile
     final request = http.Request('GET', effectiveUri);
+    request.followRedirects = !hasApiKey;
     request.headers.addAll({...browserHeaders, 'Accept-Encoding': 'identity'});
 
     final http.StreamedResponse response;

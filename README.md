@@ -48,6 +48,8 @@ Gallery access to other apps' videos and audio is requested separately.
    `--dart-define` at build time to provide a default for the default backend.
    The older `VIDSAVE_API_KEY` build define is also supported. A saved key
    takes precedence. The build-time key is not sent to a different backend URL.
+   The Remote Config `backup_api_url` must match the configured backend origin;
+   its requests and same-origin downloads use the configured `X-Api-Key`.
 
 3. Use an address reachable from the device:
    - Android emulator: `http://10.0.2.2:8787`
