@@ -15,7 +15,7 @@ void main() {
     test(
       'uses the default unless a build define overrides it',
       () {
-        expect(BackendSettings.defaultBaseUrl, 'https://vidsave-q7ut.onrender.com');
+        expect(BackendSettings.defaultBaseUrl, 'https://vidsave-800ba.web.app');
       },
     );
 
@@ -344,6 +344,43 @@ void main() {
           Uri.parse('https://media.example/watch'),
           DownloadKind.video,
         ),
+        throwsA(isA<MediaResolverException>()),
+      );
+      client.close();
+    });
+
+    test('accepts a signed Storage URL without sending the backend key', () async {
+      final client = MockClient((_) async => http.Response(jsonEncode({
+        'status': 'ready',
+        'mode': 'storage',
+        'url': 'https://storage.googleapis.com/bucket/file.mp4?X-Goog-Signature=abc',
+        'filename': 'file.mp4',
+      }), 200));
+      final resolver = BackendMediaResolver(
+        settingsStore: _MemoryBackendSettingsStore(settings),
+        client: client,
+      );
+      final media = await resolver.resolve(
+        Uri.parse('https://media.example/watch'),
+        DownloadKind.video,
+      );
+      expect(media.url.host, 'storage.googleapis.com');
+      expect(media.downloadHeaders, isEmpty);
+      client.close();
+    });
+
+    test('rejects a spoofed signed Storage host', () async {
+      final client = MockClient((_) async => http.Response(jsonEncode({
+        'status': 'ready',
+        'mode': 'storage',
+        'url': 'https://storage.googleapis.com.attacker.example/file?X-Goog-Signature=abc',
+      }), 200));
+      final resolver = BackendMediaResolver(
+        settingsStore: _MemoryBackendSettingsStore(settings),
+        client: client,
+      );
+      await expectLater(
+        resolver.resolve(Uri.parse('https://media.example/watch'), DownloadKind.video),
         throwsA(isA<MediaResolverException>()),
       );
       client.close();

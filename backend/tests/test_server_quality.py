@@ -61,9 +61,11 @@ class ServerQualityTests(unittest.TestCase):
     @patch("backend.server._run_json")
     @patch("backend.server._pick_direct_format")
     @patch("backend.server._is_direct_url_accessible", return_value=True)
+    @patch("backend.server._work")
     def test_height_is_passed_to_format_selector(
-        self, mock_is_direct, mock_pick_direct, mock_run_json, mock_validate
+        self, mock_work, mock_is_direct, mock_pick_direct, mock_run_json, mock_validate
     ):
+        mock_work.side_effect = lambda job: setattr(job, "status", "ready")
         mock_run_json.return_value = {
             "title": "Short Clip",
             "url": "https://cdn.example/video_720.mp4",
@@ -92,9 +94,11 @@ class ServerQualityTests(unittest.TestCase):
     @patch("backend.server._run_json")
     @patch("backend.server._pick_direct_format")
     @patch("backend.server._is_direct_url_accessible", return_value=True)
+    @patch("backend.server._work")
     def test_polling_with_height_and_job_id_reuses_existing_job(
-        self, mock_is_direct, mock_pick_direct, mock_run_json, mock_validate
+        self, mock_work, mock_is_direct, mock_pick_direct, mock_run_json, mock_validate
     ):
+        mock_work.side_effect = lambda job: setattr(job, "status", "ready")
         mock_run_json.return_value = {
             "title": "Short Clip",
             "url": "https://cdn.example/video_720.mp4",

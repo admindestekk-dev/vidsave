@@ -80,13 +80,14 @@ class AnalyzeEndpointTests(unittest.TestCase):
     @patch("server._unshorten_redirects", side_effect=lambda url: url)
     def test_video_analyze_rejects_image_and_tries_job(self, _, __, new_job, thread, proxy):
         new_job.return_value.status = "error"
+        new_job.return_value.error = "download failed"
         with patch.object(server, "_fallback_regex_scrape", return_value={
             "url": "https://example.com/cover.jpg", "ext": "jpg",
         }):
             res = self.client.post("/api/analyze", json={
                 "url": "https://example.com/post/123", "type": "video",
             })
-        self.assertEqual(res.status_code, 422)
+        self.assertEqual(res.status_code, 502)
         proxy.assert_not_called()
         thread.assert_called_once()
 
@@ -207,11 +208,14 @@ class AnalyzeEndpointTests(unittest.TestCase):
                 patch.object(server, "_execute_ytdlp", side_effect=execute),
                 patch.object(server, "_stream_types", return_value={"video", "audio"}),
                 patch.object(server, "_update_job_in_db"),
+                patch.object(server.firebase_storage, "upload_media", return_value="vidsave-downloads/short.mp4"),
+                patch.object(server.firebase_storage, "signed_url", return_value="https://signed.example"),
             ):
                 server._work(job)
                 self.assertEqual(job.status, "ready")
                 self.assertEqual(job.duration, 5)
-                self.assertEqual(Path(job.filepath).stat().st_size, 12 * 1024)
+                self.assertEqual(job.file_size, 12 * 1024)
+                self.assertFalse(Path(directory, "short.mp4").exists())
             self.assertEqual(len(commands), 2)
             for cmd in commands:
                 self.assertEqual(cmd[cmd.index("-f") + 1], selector)
@@ -299,10 +303,12 @@ class AnalyzeEndpointTests(unittest.TestCase):
         self.assertEqual(res.status_code, 422)
         self.assertEqual(res.get_json()["error_code"], "INSTAGRAM_LOGIN_REQUIRED")
 
-    @patch("server._direct_proxy_job", return_value="https://vidsave.test/download?job=abc123")
+    @patch("server.firebase_storage.signed_url", return_value="https://signed.example/video")
+    @patch("server.threading.Thread")
+    @patch("server._new_job")
     @patch("server._run_json")
-    def test_successful_video_analyze_returns_proxied_download_url(
-        self, mock_run_json, mock_proxy_job
+    def test_successful_video_analyze_returns_storage_url(
+        self, mock_run_json, mock_new_job, mock_thread, mock_signed_url
     ):
         mock_run_json.return_value = {
             "title": "Sample Nature Video",
@@ -319,6 +325,11 @@ class AnalyzeEndpointTests(unittest.TestCase):
                 }
             ],
         }
+        mock_new_job.return_value = server.Job(
+            id="abc123", kind="video", source="https://example.com/video/123",
+            status="ready", storage_object="vidsave-downloads/abc123.mp4",
+            title="Sample Nature Video", ext="mp4", duration=45,
+        )
 
         res = self.client.post(
             "/api/analyze",
@@ -327,21 +338,19 @@ class AnalyzeEndpointTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         data = res.get_json()
         self.assertEqual(data["status"], "success")
-        # CDN links are IP-bound; the device must download through the backend.
-        self.assertEqual(data["download_url"], "https://vidsave.test/download?job=abc123")
+        self.assertEqual(data["download_url"], "https://signed.example/video")
         self.assertEqual(data["headers"], {})
-        proxy_kwargs = mock_proxy_job.call_args.kwargs
-        self.assertEqual(proxy_kwargs["direct_url"], "https://example.com/stream_720p.mp4")
-        self.assertEqual(proxy_kwargs["kind"], "video")
+        mock_signed_url.assert_called_once_with("vidsave-downloads/abc123.mp4")
         self.assertEqual(data["title"], "Sample Nature Video")
         self.assertEqual(data["ext"], "mp4")
         self.assertEqual(data["filename"], "Sample Nature Video.mp4")
 
-    @patch("server.FFMPEG_PATH", None)
-    @patch("server._direct_proxy_job", return_value="https://vidsave.test/download?job=audio1")
+    @patch("server.firebase_storage.signed_url", return_value="https://signed.example/audio")
+    @patch("server.threading.Thread")
+    @patch("server._new_job")
     @patch("server._run_json")
     def test_successful_mp3_analyze_returns_audio_download_url(
-        self, mock_run_json, mock_proxy_job
+        self, mock_run_json, mock_new_job, mock_thread, mock_signed_url
     ):
         mock_run_json.return_value = {
             "title": "Chill Acoustic Song",
@@ -358,6 +367,11 @@ class AnalyzeEndpointTests(unittest.TestCase):
                 }
             ],
         }
+        mock_new_job.return_value = server.Job(
+            id="audio1", kind="audio", source="https://example.com/music/456",
+            status="ready", storage_object="vidsave-downloads/audio1.mp3",
+            title="Chill Acoustic Song", ext="mp3", duration=180,
+        )
 
         res = self.client.post(
             "/api/analyze",
@@ -366,8 +380,8 @@ class AnalyzeEndpointTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         data = res.get_json()
         self.assertEqual(data["status"], "success")
-        self.assertEqual(data["download_url"], "https://vidsave.test/download?job=audio1")
-        self.assertEqual(mock_proxy_job.call_args.kwargs["kind"], "audio")
+        self.assertEqual(data["download_url"], "https://signed.example/audio")
+        mock_signed_url.assert_called_once_with("vidsave-downloads/audio1.mp3")
         self.assertEqual(data["title"], "Chill Acoustic Song")
         self.assertEqual(data["type"], "mp3")
         self.assertEqual(data["ext"], "mp3")
@@ -400,6 +414,7 @@ class AnalyzeEndpointTests(unittest.TestCase):
         }
         job = MagicMock()
         job.id = "jobmp3"
+        job.storage_object = None
         job.status = "ready"
         job.ext = "mp3"
         job.title = "Chill Acoustic Song"
@@ -451,6 +466,7 @@ class AnalyzeEndpointTests(unittest.TestCase):
         }
         job = MagicMock()
         job.id = "jobmerged"
+        job.storage_object = None
         job.status = "ready"
         job.ext = "mp4"
         job.title = "Reel With Sound"

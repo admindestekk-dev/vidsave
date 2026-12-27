@@ -1504,7 +1504,7 @@ class _BackendSettingsPanelState extends State<BackendSettingsPanel> {
             autocorrect: false,
             decoration: const InputDecoration(
               labelText: 'Backend adresi',
-              hintText: 'https://vidsave-q7ut.onrender.com',
+              hintText: BackendSettings.defaultBaseUrl,
               prefixIcon: Icon(Icons.dns_outlined),
               border: OutlineInputBorder(),
             ),

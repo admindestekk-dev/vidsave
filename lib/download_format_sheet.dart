@@ -616,7 +616,7 @@ class _DownloadFormatBottomSheetState extends State<DownloadFormatBottomSheet> {
         streamUrl = cleanCdnStreamUrl(effectiveTarget);
       }
 
-      // 2. Render Pro ApiService üzerinden ham video akışını çözümle
+      // 2. ApiService üzerinden ham video akışını çözümle
       if (streamUrl == null) {
         try {
           final analyze = await ApiService.instance.analyze(

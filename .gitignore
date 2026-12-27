@@ -59,20 +59,34 @@ ENV/
 env.bak/
 venv.bak/
 
-# Environment variables & secrets
+# Environment variables & secrets (already tracked files remain tracked)
 .env
 .env.*
-secrets*.json
-*service-account*.json
-*service_account*.json
-*firebase-adminsdk*.json
+.envrc
+.envrc.*
+*.env
+*.env.*
+*[Ss]ecret*.[Jj][Ss][Oo][Nn]
+*[Cc]redential*.[Jj][Ss][Oo][Nn]
+*[Ss]ervice[-_][Aa]ccount*.[Jj][Ss][Oo][Nn]
+*[Ss]ervice[Aa]ccount*.[Jj][Ss][Oo][Nn]
+*[Ff]irebase[-_][Aa]dminsdk*.[Jj][Ss][Oo][Nn]
+*[Pp]rivate[Kk]ey*.[Jj][Ss][Oo][Nn]
+[Kk]ey.[Jj][Ss][Oo][Nn]
 *-????????????.json
-*.pem
-*.p12
-*.pfx
-*.key
-*.keystore
-*.jks
+*.[Pp][Ee][Mm]
+*.[Pp]12
+*.[Pp][Ff][Xx]
+*.[Pp]8
+*.[Pp][Pp][Kk]
+*.[Kk][Ee][Yy]
+*.[Kk][Ee][Yy][Ss][Tt][Oo][Rr][Ee]
+*.[Jj][Kk][Ss]
+key.properties
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
 
 # Testing & Cache
 .pytest_cache/

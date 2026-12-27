@@ -51,6 +51,9 @@ Gallery access to other apps' videos and audio is requested separately.
    takes precedence. The build-time key is not sent to a different backend URL.
    The Remote Config `backup_api_url` must match the configured backend origin;
    its requests and same-origin downloads use the configured `X-Api-Key`.
+   The default backend origin is `https://vidsave-800ba.web.app`. Previously
+   saved backend addresses are preserved; update them in settings if needed.
+   Update the published Firebase Remote Config `backup_api_url` separately.
 
 3. Use an address reachable from the device:
    - Android emulator: `http://10.0.2.2:8787`

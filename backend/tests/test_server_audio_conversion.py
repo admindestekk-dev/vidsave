@@ -44,6 +44,8 @@ class AudioConversionTests(unittest.TestCase):
                 patch.object(server, "FFMPEG_PATH", "ffmpeg"),
                 patch.object(server, "WORK_DIR", work_dir),
                 patch.object(server.subprocess, "run", side_effect=fake_run),
+                patch.object(server.firebase_storage, "upload_media", return_value="vidsave-downloads/audio-job.mp3"),
+                patch.object(server.firebase_storage, "signed_url", return_value="https://signed.example"),
             ):
                 server._work(job)
 
@@ -51,7 +53,8 @@ class AudioConversionTests(unittest.TestCase):
         self.assertEqual(job.ext, "mp3")
         self.assertEqual(job.mime, "audio/mpeg")
         self.assertEqual(job.filename, "test-audio.mp3")
-        self.assertTrue(job.filepath.endswith("audio-job.mp3"))
+        self.assertIsNone(job.filepath)
+        self.assertEqual(job.storage_object, "vidsave-downloads/audio-job.mp3")
 
     def test_selected_bitrates_are_passed_to_ytdlp(self):
         for bitrate in (128, 192, 320):
@@ -115,19 +118,27 @@ class AudioConversionTests(unittest.TestCase):
                         source="https://media.example/audio", height=bitrate,
                         audio_effect="bassboost" if bitrate == 320 else "normal",
                     )
+                    verified_mp3 = Path(work_dir, f"verified-{bitrate}.mp3")
+
+                    def upload(path, *_args):
+                        shutil.copyfile(path, verified_mp3)
+                        return "vidsave-downloads/test.mp3"
+
                     with (
                         patch.object(server, "_run_json", return_value={"title": "sample"}),
                         patch.object(server, "_download_job_to_disk", return_value=str(input_mp3)),
                         patch.object(server, "_update_job_in_db"),
                         patch.object(server, "_fetch_lyrics_online", return_value=None),
                         patch.object(server, "WORK_DIR", work_dir),
+                        patch.object(server.firebase_storage, "upload_media", side_effect=upload),
+                        patch.object(server.firebase_storage, "signed_url", return_value="https://signed.example"),
                     ):
                         server._work(job)
                     self.assertEqual(job.status, "ready", job.error)
                     result = subprocess.run(
                         [server.FFPROBE_PATH, "-v", "error", "-select_streams", "a:0",
                          "-show_entries", "stream=bit_rate", "-of", "default=nw=1:nk=1",
-                         job.filepath],
+                         str(verified_mp3)],
                         check=True, capture_output=True, text=True,
                     )
                     self.assertEqual(int(result.stdout.strip()), bitrate * 1000)

@@ -1,5 +1,67 @@
 # Backend authentication
 
+## Cloud Run and Firebase Hosting
+
+The root `Dockerfile` installs `backend/requirements.txt` and ffmpeg, and
+starts Gunicorn on the Cloud Run `PORT` (8080 by default). The root
+`.dockerignore` only includes the backend files needed by this image; update
+its allowlist if the backend gains additional runtime files.
+
+`firebase.json` serves the existing `public` directory and forwards `/api/**`
+and `/download` to the Cloud Run service `vidsave-backend` in `us-central1`.
+Deploy the service with that name and region, or change both rewrites to match
+the actual service. Configure Cloud Run to allow unauthenticated invocation so
+Firebase Hosting can reach it; the backend still requires its API key. Supply
+`VIDSAVE_API_KEY` and any other required credentials as Cloud Run secrets or
+environment variables, not in the container image. Deploy the service before
+deploying Firebase Hosting.
+
+This configuration alone does not make the backend state durable or
+multi-instance safe: job state and temporary files are local to an instance,
+and the SQLite database is ephemeral. Background jobs also need CPU after the request
+ends. Instance restarts or routing requests to different instances can lose
+data or jobs; production use requires durable shared storage and a suitable
+background-job architecture. Firebase Hosting also imposes a request timeout,
+which can interrupt long downloads.
+
+## Firebase Storage downloads
+
+The default bucket is `vidsave-800ba.firebasestorage.app` from the Firebase
+project configuration. Set `FIREBASE_STORAGE_BUCKET` to another bucket name
+without `gs://` to override it.
+Video and MP3 jobs download and process temporary files locally, upload the
+result to the `vidsave-downloads/` prefix, remove local artifacts, and return a
+V4 signed URL valid for one hour. The code does not grant public access;
+configure bucket IAM and ACLs to prevent public access. Anyone holding a signed
+URL can use it until it expires. Photo downloads retain their existing proxy behavior.
+`firebase-admin` is already listed in both requirements files.
+
+Before starting downloads, add the following lifecycle rule to the bucket,
+preserving any existing rules. The backend verifies the rule on first use and
+caches the result until the process restarts:
+
+```json
+{
+  "action": {"type": "Delete"},
+  "condition": {"age": 1, "matchesPrefix": ["vidsave-downloads/"]}
+}
+```
+
+Cloud Storage performs lifecycle deletion asynchronously: objects become
+eligible after one day, but deletion is not guaranteed at exactly 24 hours.
+Bucket versioning, soft delete, retention policies, or other lifecycle rules
+can affect actual retention. Configure those settings and monitor storage
+costs as appropriate.
+
+The Cloud Run service account needs permission to read bucket metadata,
+create objects and read them through signed URLs. With Cloud Run's default
+credentials it also needs IAM `iam.serviceAccounts.signBlob` permission on
+the signing service account (for example via Service Account Token Creator).
+Alternatively, the existing `GOOGLE_APPLICATION_CREDENTIALS_JSON` secret can
+supply service-account credentials; never bake credentials into the image.
+Downloads fail explicitly if the bucket, lifecycle rule, upload, or signing is
+unavailable. The local temporary file is removed after upload and on errors.
+
 Install `backend/requirements.txt` (the root requirements file is used by Render).
 TikTok extraction uses yt-dlp's Chrome impersonation with `curl-cffi` and its
 `app_info` extractor option, which tries the mobile API before the webpage.

@@ -1,5 +1,21 @@
 {
   "hosting": {
-    "public": "public"
+    "public": "public",
+    "rewrites": [
+      {
+        "source": "/api/**",
+        "run": {
+          "serviceId": "vidsave-backend",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/download",
+        "run": {
+          "serviceId": "vidsave-backend",
+          "region": "us-central1"
+        }
+      }
+    ]
   }
 }

@@ -69,7 +69,7 @@ class _IntegrationTestResolver implements MediaResolver {
     resolvedCalls.add('${source.path}|kind=${kind.name}|height=$height|effect=$audioEffect');
     final ext = kind == DownloadKind.audio ? 'mp3' : 'mp4';
     return ResolvedMedia(
-      url: Uri.parse('https://vidsave-q7ut.onrender.com/api/ping'),
+      url: Uri.parse(BackendSettings.defaultBaseUrl).resolve('/api/ping'),
       fileName: 'vidsave_test_${kind.name}_${height ?? 0}.$ext',
       mimeType: kind == DownloadKind.audio ? 'audio/mpeg' : 'video/mp4',
       fileSizeInBytes: 1024 * 1024 * 2,

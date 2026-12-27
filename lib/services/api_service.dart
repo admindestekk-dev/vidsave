@@ -8,9 +8,9 @@ import '../app_dio.dart';
 import '../backend_settings.dart';
 import 'multi_threaded_downloader.dart';
 
-/// Varsayılan canlı sunucu adresi (Render Pro 7/24 Kesintisiz Canlı API).
+/// Varsayılan canlı sunucu adresi.
 /// Port numarası içermeyen doğrudan standart ve şifreli HTTPS adresi.
-const String kDefaultServerBaseUrl = 'https://vidsave-q7ut.onrender.com';
+const String kDefaultServerBaseUrl = BackendSettings.defaultBaseUrl;
 
 /// Sunucu tabanlı medya analiz sonucunu temsil eden veri modeli.
 class AnalyzeResult {
@@ -139,12 +139,12 @@ class ApiException implements Exception {
 
 /// VidSave Backend ile iletişim kuran kurumsal ve kararlı ağ servis sınıfı.
 ///
-/// Render Pro altyapısındaki `/api/analyze` uç noktasına istek atarak
+/// Backend'in `/api/analyze` uç noktasına istek atarak
 /// YouTube, TikTok, Facebook, Vimeo ve diğer platformların şifrelerini sunucuda
 /// çözer ve doğrudan indirilebilir temiz bir [AnalyzeResult] döndürür.
 class ApiService {
   /// Eski port numaralarını (:8787, :10000 vb.) ve yerel adres kalıntılarını
-  /// temizleyerek güvenli HTTPS tabanlı Render Pro API adresine normalize eder.
+  /// temizleyerek backend adresini normalize eder.
   static String cleanBaseUrl(String? url) {
     final candidate = (url ?? '').trim();
     if (candidate.isEmpty || candidate.contains('SUNUCU_IP_ADRESINIZ')) {
@@ -242,7 +242,7 @@ class ApiService {
     final apiHeaders = await _backendHeaders(Uri.parse(targetEndpoint));
 
     try {
-      final response = await _dio.post<dynamic>(
+      var response = await _dio.post<dynamic>(
         targetEndpoint,
         data: {
           'url': cleanUrl,
@@ -258,9 +258,36 @@ class ApiService {
             'Content-Type': 'application/json',
             ...apiHeaders,
           },
-          validateStatus: (status) => status != null && status < 500,
+          validateStatus: (status) => status != null,
         ),
       );
+
+      final deadline = DateTime.now().add(const Duration(minutes: 30));
+      while (response.data is Map &&
+          (response.data['status'] == 'pending' ||
+              response.data['status'] == 'running')) {
+        if (response.statusCode != 200 && response.statusCode != 202) break;
+        final jobId = response.data['job'];
+        if (jobId is! String || jobId.isEmpty) {
+          throw const ApiException('Backend iş kimliği döndürmedi.');
+        }
+        if (DateTime.now().isAfter(deadline)) {
+          throw const ApiException('İndirme işi zaman aşımına uğradı.');
+        }
+        await Future<void>.delayed(const Duration(seconds: 2));
+        response = await _dio.post<dynamic>(
+          '$baseUrl/api/resolve',
+          data: {'job': jobId},
+          options: Options(
+            headers: {
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+              ...apiHeaders,
+            },
+            validateStatus: (status) => status != null,
+          ),
+        );
+      }
 
       final data = response.data;
       if (data is! Map) {
@@ -276,6 +303,8 @@ class ApiService {
         String msg = 'Medya çözümlenemedi.';
         if (errObj is Map && errObj['message'] != null) {
           msg = errObj['message'].toString();
+        } else if (errObj is String && errObj.isNotEmpty) {
+          msg = errObj;
         } else if (map['message'] != null) {
           msg = map['message'].toString();
         }

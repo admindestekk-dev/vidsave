@@ -44,7 +44,7 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from dotenv import load_dotenv
@@ -117,9 +117,11 @@ except ImportError:
 try:
     from .stream_proxy import stream_upstream_response, validate_public_http_url
     from . import google_verification
+    from . import firebase_storage
 except ImportError:  # Support running as `python backend/server.py`.
     from stream_proxy import stream_upstream_response, validate_public_http_url
     import google_verification
+    import firebase_storage
 
 app = Flask(__name__)
 
@@ -405,6 +407,12 @@ def _init_db() -> None:
                 conn.execute(f"ALTER TABLE users ADD COLUMN {col_def}")
             except sqlite3.OperationalError:
                 pass
+        for col_def in ("storage_object TEXT", "file_size INTEGER"):
+            try:
+                conn.execute(f"ALTER TABLE jobs ADD COLUMN {col_def}")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column name" not in str(exc).lower():
+                    raise
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS auth_sessions (
@@ -444,8 +452,8 @@ def _save_job_to_db(job: Job) -> None:
                 id, kind, source, mode, status, progress, filename, filepath,
                 direct_url, title, ext, mime, error, height, info_only,
                 duration, uploader, qualities, start_time, end_time, audio_effect,
-                lyrics, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                lyrics, created_at, storage_object, file_size
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 job.id,
@@ -471,6 +479,8 @@ def _save_job_to_db(job: Job) -> None:
                 job.audio_effect,
                 job.lyrics,
                 job.created_at,
+                job.storage_object,
+                job.file_size,
             ),
         )
         conn.commit()
@@ -491,7 +501,7 @@ def _load_job_from_db(job_id: str) -> Job | None:
             SELECT id, kind, source, mode, status, progress, filename, filepath,
                    direct_url, title, ext, mime, error, height, info_only,
                    duration, uploader, qualities, start_time, end_time, audio_effect,
-                   lyrics, created_at
+                   lyrics, created_at, storage_object, file_size
             FROM jobs WHERE id = ?
             """,
             (job_id,),
@@ -529,6 +539,8 @@ def _load_job_from_db(job_id: str) -> Job | None:
             audio_effect=row[20] or "normal",
             lyrics=row[21],
             created_at=row[22] or time.time(),
+            storage_object=row[23],
+            file_size=row[24],
         )
     except Exception as exc:
         logging.warning("Could not load job from DB: %s", exc)
@@ -976,6 +988,8 @@ class Job:
     filename: str | None = None
     filepath: str | None = None
     direct_url: str | None = None
+    storage_object: str | None = None
+    file_size: int | None = None
     title: str | None = None
     ext: str | None = None
     mime: str | None = None
@@ -1840,6 +1854,15 @@ def _download_job_to_disk(job: Job, target_source: str | None = None) -> str:
     return path
 
 
+def _cleanup_job_files(job: Job) -> None:
+    for name in os.listdir(WORK_DIR):
+        if name.startswith((f"{job.id}.", f"{job.id}_")):
+            try:
+                os.remove(os.path.join(WORK_DIR, name))
+            except OSError:
+                logging.exception("Could not remove temporary file for job %s", job.id)
+
+
 def _work(job: Job) -> None:
     try:
         job.status = "running"
@@ -1872,43 +1895,7 @@ def _work(job: Job) -> None:
             _update_job_in_db(job)
             return
 
-        direct = _pick_direct_format(info, job.kind)
-        # Audio downloads are normalized to MP3 when ffmpeg is available.
-        # If ffmpeg is absent, stream directly without transcode.
-        direct_height = direct.get("height") if direct is not None else None
-        is_valid_video_quality = (
-            job.kind != "video"
-            or job.height is None
-            or (isinstance(direct_height, int) and 0 < direct_height <= job.height)
-        )
-        if (
-            direct is not None
-            and is_valid_video_quality
-            and (job.kind != "audio" or (not FFMPEG_PATH and job.height is None))
-        ):
-            direct_url = direct.get("url")
-            direct_headers = direct.get("http_headers") or {}
-            if _is_tiktok_url(direct_url or "") or _is_tiktok_url(job.source):
-                merged_headers = dict(TIKTOK_HTTP_HEADERS)
-                if direct_headers and isinstance(direct_headers, dict):
-                    merged_headers.update(direct_headers)
-                direct_headers = merged_headers
-            # Verify if direct_url is actually accessible from CDN without 403 or network errors
-            if _is_direct_url_accessible(direct_url, direct_headers):
-                ext = direct.get("ext") or "mp4"
-                job.direct_url = direct_url
-                job.direct_headers = direct_headers
-                job.filename = _safe_filename(
-                    info.get("title") or "vidsave", "vidsave", ext
-                )
-                job.ext = ext
-                job.mime = _mime_for(ext, job.kind)
-                job.progress = 1.0
-                job.status = "ready"
-                _update_job_in_db(job)
-                return
-
-        # Slow path: merge/transcode on the server with yt-dlp + ffmpeg.
+        # Merge/transcode before uploading the resulting media.
         target_source = (
             (info.get("webpage_url") or info.get("original_url"))
             if _is_search_source(job.source)
@@ -1917,8 +1904,8 @@ def _work(job: Job) -> None:
 
         path = _download_job_to_disk(job, target_source)
         ext = os.path.splitext(path)[1].lstrip(".").lower() or "mp4"
-        if job.kind == "audio" and job.height is not None and ext != "mp3":
-            raise RuntimeError("Seçilen MP3 bit hızı için geçerli bir MP3 oluşturulamadı.")
+        if job.kind == "audio" and ext != "mp3":
+            raise RuntimeError("Geçerli bir MP3 oluşturulamadı; ffmpeg gerekli.")
 
         # A merged file that silently lost its audio track is exactly the
         # "downloaded video has no sound" report, so refuse to publish it.
@@ -2004,12 +1991,18 @@ def _work(job: Job) -> None:
             except Exception as lyrics_err:
                 logging.info("Lyrics embedding skipped: %s", lyrics_err)
 
-        job.filepath = path
         job.ext = ext
         job.mime = _mime_for(ext, job.kind)
         job.filename = _safe_filename(
             info.get("title") or "vidsave", "vidsave", ext
         )
+        job.file_size = os.path.getsize(path)
+        job.storage_object = firebase_storage.upload_media(
+            path, job.id, ext, job.mime
+        )
+        firebase_storage.signed_url(job.storage_object)
+        os.remove(path)
+        job.filepath = None
         job.progress = 1.0
         job.status = "ready"
         _update_job_in_db(job)
@@ -2025,6 +2018,8 @@ def _work(job: Job) -> None:
         job.error = _clean_error(str(exc))
         job.status = "error"
         _update_job_in_db(job)
+    finally:
+        _cleanup_job_files(job)
 
 
 # --- http api --------------------------------------------------------------
@@ -2228,10 +2223,14 @@ def _job_payload(job: Job) -> dict[str, Any]:
         payload["qualities"] = job.qualities
         return payload
     if job.status == "ready":
-        payload["url"] = f"/download?job={job.id}"
-        payload["mode"] = "proxy"
+        payload["url"] = (
+            firebase_storage.signed_url(job.storage_object)
+            if job.storage_object else f"/download?job={job.id}"
+        )
+        payload["mode"] = "storage" if job.storage_object else "proxy"
         payload["fileSizeInBytes"] = (
-            os.path.getsize(job.filepath) if job.filepath else None
+            job.file_size if job.storage_object
+            else os.path.getsize(job.filepath) if job.filepath else None
         )
     if job.status == "error":
         if job.error == INSTAGRAM_LOGIN_REQUIRED:
@@ -2871,7 +2870,7 @@ def api_analyze() -> Response | tuple[Response, int]:
     info: dict[str, Any] | None = None
     try:
         # 1. Primary engine: yt-dlp metadata extraction
-        info = _run_json(lookup_url, kind, formats=True, timeout=40)
+        info = _run_json(lookup_url, kind, formats=True, timeout=40 if is_photo else 10)
     except InstagramLoginRequired:
         return jsonify(
             status="error",
@@ -2881,7 +2880,7 @@ def api_analyze() -> Response | tuple[Response, int]:
         logging.warning("yt-dlp analyze error for %s: %s", target_url, ytdlp_err)
         if lookup_url != target_url:
             try:
-                info = _run_json(target_url, kind, formats=True, timeout=40)
+                info = _run_json(target_url, kind, formats=True, timeout=40 if is_photo else 10)
             except Exception:
                 pass
 
@@ -2998,21 +2997,17 @@ def api_analyze() -> Response | tuple[Response, int]:
         clean_download_url = None
         ext = "mp3" if is_audio else "mp4"
 
-    # 3. Never hand a raw CDN link to the device: those links are signed for the
-    # resolver's IP/headers and answer 403 everywhere else. Wrap the stream in a
-    # /download job so the backend relays the bytes. Manifests (.m3u8/.mpd) and
-    # audio that still needs MP3 conversion keep using the server download path.
+    # Photos retain the CDN proxy; video and audio jobs are uploaded to Storage.
     is_segmented_manifest = bool(clean_download_url) and (
         ".m3u8" in clean_download_url.lower() or ".mpd" in clean_download_url.lower()
     )
     is_proxied = False
 
-    if clean_download_url and not is_segmented_manifest:
+    if is_photo and clean_download_url and not is_segmented_manifest:
         if _is_tiktok_url(target_url) or _is_tiktok_url(clean_download_url):
             merged_headers = dict(TIKTOK_HTTP_HEADERS)
             merged_headers.update(clean_download_headers)
             clean_download_headers = merged_headers
-        # Direct audio stream proxy (when accessible) or video stream proxy
         proxied_url = _direct_proxy_job(
             kind=kind,
             source=target_url,
@@ -3031,19 +3026,25 @@ def api_analyze() -> Response | tuple[Response, int]:
             # let the background job path below download/transcode it with yt-dlp.
             clean_download_url = None
 
+    if not is_photo:
+        clean_download_url = None
     if not clean_download_url or is_segmented_manifest:
         try:
             job = _new_job(kind, target_url)
             job.mode = "url"
             threading.Thread(target=_work, args=(job,), daemon=True).start()
-            deadline = time.time() + 25
+            deadline = time.time() + (25 if is_photo else 0)
             while time.time() < deadline:
                 if job.status in ("ready", "error"):
                     break
                 time.sleep(0.3)
             if job.status == "ready":
                 base_host = request.host_url.rstrip("/")
-                clean_download_url = f"{base_host}/download?job={job.id}"
+                clean_download_url = (
+                    firebase_storage.signed_url(job.storage_object)
+                    if job.storage_object else f"{base_host}/download?job={job.id}"
+                )
+                is_proxied = bool(job.storage_object)
                 title = job.title or title
                 ext = job.ext or ext
                 duration = job.duration or duration
@@ -3052,6 +3053,13 @@ def api_analyze() -> Response | tuple[Response, int]:
                     status="error",
                     error={"code": INSTAGRAM_LOGIN_REQUIRED, "message": _INSTAGRAM_LOGIN_MESSAGE},
                 ), 403
+            elif job.status == "error":
+                return jsonify(status="error", error={
+                    "code": "download_failed",
+                    "message": job.error or "İndirme başarısız oldu.",
+                }), 502
+            elif job.status in ("pending", "running"):
+                return jsonify(status=job.status, job=job.id), 202
             elif is_segmented_manifest:
                 clean_download_url = None
         except Exception as job_err:
@@ -3548,6 +3556,12 @@ def download() -> Response | tuple[Response, int]:
         return jsonify(status="error", error={"code": "job.not_found"}), 404
     if job.status != "ready":
         return jsonify(status="error", error={"code": "job.not_ready"}), 409
+    if job.storage_object:
+        signed_job = replace(
+            job, direct_url=firebase_storage.signed_url(job.storage_object),
+            direct_headers={},
+        )
+        return stream_upstream_response(signed_job, request.headers.get("Range"))
     if job.direct_url:
         extra_h = getattr(job, "direct_headers", None)
         if extra_h:
@@ -3564,22 +3578,30 @@ def download() -> Response | tuple[Response, int]:
             logging.warning("Stream proxy returned 502 for job %s. Recovering with server-side download.", job.id)
             original_direct_url = job.direct_url
             try:
-                job.direct_url = None
                 path = _download_job_to_disk(job)
-                job.filepath = path
-                return send_file(
-                    job.filepath,
-                    mimetype=job.mime or "application/octet-stream",
-                    as_attachment=True,
-                    download_name=job.filename,
-                    conditional=True,
+                ext = os.path.splitext(path)[1].lstrip(".").lower()
+                if job.kind == "audio" and (ext != "mp3" or not _is_mp3_file(path)):
+                    raise RuntimeError("Geçerli bir MP3 oluşturulamadı.")
+                object_name = firebase_storage.upload_media(
+                    path, job.id, ext, job.mime or _mime_for(ext, job.kind)
                 )
+                signed_url = firebase_storage.signed_url(object_name)
+                job.file_size = os.path.getsize(path)
+                os.remove(path)
+                job.storage_object = object_name
+                job.direct_url = None
+                job.direct_headers = {}
+                _update_job_in_db(job)
+                signed_job = replace(job, direct_url=signed_url)
+                return stream_upstream_response(signed_job, request.headers.get("Range"))
             except Exception as exc:
                 # Keep the job usable for the next Range request of the same
                 # download instead of degrading it to "not ready".
                 job.direct_url = original_direct_url
                 logging.error("Fallback server download failed: %s", exc)
                 return result
+            finally:
+                _cleanup_job_files(job)
         return result
     if not job.filepath or not os.path.exists(job.filepath):
         return jsonify(status="error", error={"code": "job.not_ready"}), 409

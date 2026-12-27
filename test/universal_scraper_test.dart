@@ -859,6 +859,7 @@ void main() {
       expect(service.twitterRegex.isNotEmpty, isTrue);
       expect(service.pinterestRegex.isNotEmpty, isTrue);
       expect(service.userAgent.isNotEmpty, isTrue);
+      expect(service.backupApiUrl, BackendSettings.defaultBaseUrl);
     });
 
     test('RemoteConfigService setOverride ile dinamik regex güncellenebilir', () {

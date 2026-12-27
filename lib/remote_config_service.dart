@@ -4,6 +4,8 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_remote_config/firebase_remote_config.dart';
 import 'package:flutter/foundation.dart';
 
+import 'backend_settings.dart';
+
 /// Firebase Remote Config Dinamik Kod ve Regex Yönetim Servisi
 ///
 /// Google Play Store güncellemesine gerek kalmadan buluttan anlık olarak:
@@ -31,7 +33,7 @@ class RemoteConfigService {
     'twitter_regex': r'"download_url":"(.*?)"|(https://video\.twimg\.com/[^"\\]+\.mp4[^"\\]*)|"video_url":\s*"([^"]+)"|<meta\s+property="og:video:url"\s+content="([^"]+)"',
     'pinterest_regex': r'"download_url":"(.*?)"|"url":\s*"(https://[^"]+\.mp4[^"]*)"|"url":\s*"(https://i\.pinimg\.com/originals/[^"]+)"',
     'user_agent_string': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-    'backup_api_url': 'https://vidsave-q7ut.onrender.com',
+    'backup_api_url': BackendSettings.defaultBaseUrl,
     // Uygulama Güncelleme (App Update & Play Store) Parametreleri
     'latest_app_version': '1.0.0',
     'min_required_version': '1.0.0',

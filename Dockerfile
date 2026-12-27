@@ -18,8 +18,8 @@ RUN pip install --no-cache-dir --root-user-action=ignore --upgrade pip && \
 COPY backend/ /app/backend/
 
 ENV PYTHONUNBUFFERED=1
-ENV PORT=10000
+ENV PORT=8080
 
-EXPOSE 10000
+EXPOSE 8080
 
-CMD ["gunicorn", "--chdir", "backend", "--bind", "0.0.0.0:10000", "--workers", "1", "--threads", "8", "--timeout", "300", "server:app"]
+CMD ["sh", "-c", "exec gunicorn --chdir backend --bind 0.0.0.0:${PORT:-8080} --workers 1 --threads 8 --timeout 300 server:app"]

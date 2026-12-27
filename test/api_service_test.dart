@@ -29,6 +29,10 @@ void main() {
   });
 
   group('ApiService Tests', () {
+    test('uses the configured default backend origin', () {
+      expect(ApiService().baseUrl, BackendSettings.defaultBaseUrl);
+    });
+
     test('direct m3u8 downloads are sent to backend analysis and do not fall back locally', () async {
       final previous = ApiService.instance;
       final requests = <RequestOptions>[];
@@ -315,6 +319,44 @@ void main() {
       expect(result.downloadUrl, 'https://example.com/audio_stream.m4a');
       expect(result.title, 'Test Audio Track');
       expect(result.type, 'mp3');
+    });
+
+    test('analyze polls a pending job until its Storage URL is ready', () async {
+      final dio = Dio();
+      var requests = 0;
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+        requests++;
+        if (requests == 1) {
+          expect(options.path, endsWith('/api/analyze'));
+          handler.resolve(Response(
+            requestOptions: options,
+            statusCode: 202,
+            data: {'status': 'running', 'job': 'job-1'},
+          ));
+        } else {
+          expect(options.path, endsWith('/api/resolve'));
+          expect(options.data, {'job': 'job-1'});
+          expect(options.headers['X-Api-Key'], 'test-key');
+          handler.resolve(Response(
+            requestOptions: options,
+            statusCode: 200,
+            data: {
+              'status': 'ready',
+              'url': 'https://storage.googleapis.com/bucket/file.mp4?X-Goog-Signature=abc',
+              'filename': 'file.mp4',
+              'ext': 'mp4',
+            },
+          ));
+        }
+      }));
+      final api = ApiService(
+        baseUrl: 'http://127.0.0.1:8787',
+        dioClient: dio,
+        settingsStore: settingsStore,
+      );
+      final result = await api.analyze(url: 'https://example.com/video');
+      expect(result.downloadUrl, contains('storage.googleapis.com'));
+      expect(requests, 2);
     });
 
     test(

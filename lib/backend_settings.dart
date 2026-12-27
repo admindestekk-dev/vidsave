@@ -4,12 +4,10 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 class BackendSettings {
   const BackendSettings({this.baseUrl = '', this.apiKey = ''});
 
-  /// LAN default for physical devices; override at build time with --dart-define.
-  /// 10.0.2.2 only works on the Android emulator, so physical-device debug
-  /// builds default to this machine's Wi-Fi IPv4 address instead.
+  /// Firebase Hosting default; override at build time with --dart-define.
   static const defaultBaseUrl = String.fromEnvironment(
     'VIDSAVE_BACKEND_URL',
-    defaultValue: 'https://vidsave-q7ut.onrender.com',
+    defaultValue: 'https://vidsave-800ba.web.app',
   );
 
   static const defaultApiKey = String.fromEnvironment(

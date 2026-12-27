@@ -397,8 +397,15 @@ class BackendMediaResolver implements MediaResolver {
     final downloadUri = parsedRoute.hasScheme
         ? parsedRoute
         : baseUri.resolveUri(parsedRoute);
-    if (downloadUri.origin != baseUri.origin ||
-        downloadUri.path != '/download') {
+    final backendDownload = downloadUri.origin == baseUri.origin &&
+        downloadUri.path == '/download';
+    final storageDownload = payload['mode'] == 'storage' &&
+        downloadUri.scheme == 'https' &&
+        downloadUri.host == 'storage.googleapis.com' &&
+        downloadUri.port == 443 &&
+        downloadUri.userInfo.isEmpty &&
+        (downloadUri.queryParameters['X-Goog-Signature']?.isNotEmpty ?? false);
+    if (!backendDownload && !storageDownload) {
       throw const MediaResolverException(
         'Backend güvenilmeyen indirme adresi döndürdü.',
       );
@@ -413,7 +420,9 @@ class BackendMediaResolver implements MediaResolver {
       fileName: fileName,
       mimeType: payload['mime'] as String?,
       fileSizeInBytes: fileSize,
-      downloadHeaders: apiKey.isEmpty ? const {} : {'X-Api-Key': apiKey},
+      downloadHeaders: !backendDownload || apiKey.isEmpty
+          ? const {}
+          : {'X-Api-Key': apiKey},
     );
   }
 
