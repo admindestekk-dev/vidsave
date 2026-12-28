@@ -17,6 +17,11 @@ import yt_dlp
 
 class AnalyzeEndpointTests(unittest.TestCase):
     def setUp(self):
+        redirect_patcher = patch.object(
+            server, "_resolve_instagram_url", side_effect=lambda url, cookiefile: url
+        )
+        redirect_patcher.start()
+        self.addCleanup(redirect_patcher.stop)
         self.original_api_key = server.API_KEY
         self.original_limiter_enabled = server.limiter.enabled
         server.API_KEY = "test-api-key"
@@ -135,7 +140,8 @@ class AnalyzeEndpointTests(unittest.TestCase):
 
     def test_secret_cookie_is_used_for_instagram_and_tiktok_operations(self):
         with tempfile.TemporaryDirectory() as directory:
-            cookie_path = Path(directory) / "cookies.txt"
+            cookie_path = Path(directory) / "secret.txt"
+            writable_path = Path(directory) / "cookies.txt"
             cookie_path.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
             commands = []
 
@@ -149,6 +155,7 @@ class AnalyzeEndpointTests(unittest.TestCase):
             with (
                 patch.object(server, "INSTAGRAM_COOKIE_FILE", None),
                 patch.object(server, "SECRET_COOKIE_PATH", cookie_path),
+                patch.object(server, "WRITABLE_COOKIE_PATH", writable_path),
                 patch.object(server, "_get_platform_cookie_file", return_value=None),
                 patch.object(server, "WORK_DIR", directory),
                 patch.object(server, "FFMPEG_PATH", "ffmpeg"),
@@ -168,8 +175,22 @@ class AnalyzeEndpointTests(unittest.TestCase):
             self.assertEqual(len(commands), 4)
             for args in commands:
                 options = yt_dlp.parse_options(args[len(server._ytdlp_prefix()):]).ydl_opts
-                self.assertEqual(options["cookiefile"], str(cookie_path))
+                self.assertEqual(options["cookiefile"], str(writable_path))
+            self.assertEqual(cookie_path.read_bytes(), writable_path.read_bytes())
             self.assertNotIn("--cookies", other_args)
+
+    def test_secret_cookie_copy_failure_is_explicit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cookie_path = Path(directory) / "secret.txt"
+            cookie_path.write_text("cookies", encoding="utf-8")
+            with (
+                patch.object(server, "SECRET_COOKIE_PATH", cookie_path),
+                patch.object(server, "WRITABLE_COOKIE_PATH", Path(directory) / "cookies.txt"),
+                patch.object(server.shutil, "copyfile", side_effect=OSError("denied")),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "çerez dosyası kopyalanamadı"):
+                    server._secret_cookie_file()
+            self.assertEqual(sorted(p.name for p in Path(directory).iterdir()), ["secret.txt"])
 
     def test_missing_secret_cookie_preserves_existing_fallbacks(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -678,6 +699,250 @@ class StreamValidationTests(unittest.TestCase):
         with patch.object(server, "HAS_CURL_CFFI", True):
             args = server._base_args()
         self.assertIn("--impersonate", args)
+
+
+class InstagramRedirectTests(unittest.TestCase):
+    @staticmethod
+    def response(status, location=None):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status_code = status
+        response.headers = {"Location": location} if location else {}
+        return response
+
+    def test_share_link_and_writable_secret_are_used_for_both_ytdlp_paths(self):
+        share_url = "https://www.instagram.com/share/reel/abc/"
+        reel_url = "https://www.instagram.com/reel/actual/"
+        commands = []
+        with tempfile.TemporaryDirectory() as directory:
+            secret = Path(directory) / "secret.txt"
+            writable = Path(directory) / "cookies.txt"
+            secret.write_text(
+                "# Netscape HTTP Cookie File\n"
+                ".instagram.com\tTRUE\t/\tTRUE\t2147483647\tsessionid\ttest\n",
+                encoding="utf-8",
+            )
+            session = MagicMock()
+            session.__enter__.return_value = session
+            session.get.side_effect = [
+                self.response(302, "/reel/actual/"), self.response(200),
+                self.response(302, "/reel/actual/"), self.response(200),
+            ]
+
+            def execute(cmd, **kwargs):
+                commands.append(cmd)
+                if "-o" in cmd:
+                    (Path(directory) / "job.mp4").write_bytes(b"video")
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
+                return subprocess.CompletedProcess(cmd, 0, '{"id":"actual"}', "")
+
+            with (
+                patch.object(server, "INSTAGRAM_COOKIE_FILE", None),
+                patch.object(server, "SECRET_COOKIE_PATH", secret),
+                patch.object(server, "WRITABLE_COOKIE_PATH", writable),
+                patch.object(server, "_get_platform_cookie_file", return_value=None),
+                patch.object(server, "WORK_DIR", directory),
+                patch.object(server, "FFMPEG_PATH", "ffmpeg"),
+                patch.object(server.requests, "Session", return_value=session),
+                patch.object(server, "validate_public_http_url"),
+                patch.object(server, "_execute_ytdlp", side_effect=execute),
+            ):
+                server._run_json(share_url, "video")
+                server._download_job_to_disk(server.Job(
+                    id="job", kind="video", source=share_url,
+                ))
+                with yt_dlp.YoutubeDL({"quiet": True, "cookiefile": str(writable)}) as ydl:
+                    ydl.cookiejar
+                self.assertEqual(secret.read_text(encoding="utf-8").count("sessionid"), 1)
+
+            self.assertEqual(len(commands), 2)
+            for cmd in commands:
+                self.assertEqual(cmd[-1], reel_url)
+                options = yt_dlp.parse_options(cmd[len(server._ytdlp_prefix()):]).ydl_opts
+                self.assertEqual(options["cookiefile"], str(writable))
+            self.assertEqual(session.get.call_count, 4)
+            cookie_jar = session.cookies.update.call_args.args[0]
+            self.assertEqual([cookie.name for cookie in cookie_jar], ["sessionid"])
+            self.assertEqual(cookie_jar.filename, str(writable))
+            for call in session.get.call_args_list:
+                self.assertEqual(call.kwargs["headers"]["User-Agent"], server.BROWSER_UA)
+            with server.requests.Session() as real_session:
+                real_session.cookies.update(cookie_jar)
+                prepared = real_session.prepare_request(server.requests.Request(
+                    "GET", share_url, headers={"User-Agent": server.BROWSER_UA},
+                ))
+            self.assertIn("sessionid=test", prepared.headers["Cookie"])
+
+    def test_redirect_to_other_host_is_rejected_without_fetching_it(self):
+        session = MagicMock()
+        session.__enter__.return_value = session
+        session.get.return_value = self.response(302, "http://127.0.0.1/private")
+        with (
+            patch.object(server.requests, "Session", return_value=session),
+            patch.object(server, "validate_public_http_url"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "hedefi geçersiz"):
+                server._resolve_instagram_url("https://instagram.com/share/abc/", None)
+        session.get.assert_called_once()
+
+    def test_unresolved_share_link_falls_back_to_original(self):
+        session = MagicMock()
+        session.__enter__.return_value = session
+        session.get.return_value = self.response(200)
+        with (
+            patch.object(server.requests, "Session", return_value=session),
+            patch.object(server, "validate_public_http_url"),
+        ):
+            original = "https://instagram.com/share/abc/"
+            self.assertEqual(server._resolve_instagram_url(original, None), original)
+
+    def test_share_redirect_to_login_falls_back_to_original(self):
+        session = MagicMock()
+        session.__enter__.return_value = session
+        session.get.return_value = self.response(302, "/accounts/login/")
+        with (
+            patch.object(server.requests, "Session", return_value=session),
+            patch.object(server, "validate_public_http_url"),
+        ):
+            original = "https://instagram.com/share/abc/"
+            self.assertEqual(server._resolve_instagram_url(original, None), original)
+
+    def test_share_redirect_failures_fall_back_to_original(self):
+        original = "https://instagram.com/share/abc/"
+        cases = (
+            [self.response(302, "/share/second/"), self.response(200)],
+            [self.response(403)],
+            [self.response(302)],
+            [server.requests.Timeout("timeout")],
+            [self.response(302, "/share/loop/") for _ in range(6)],
+        )
+        for responses in cases:
+            with self.subTest(responses=responses):
+                session = MagicMock()
+                session.__enter__.return_value = session
+                session.get.side_effect = responses
+                with (
+                    patch.object(server.requests, "Session", return_value=session),
+                    patch.object(server, "validate_public_http_url"),
+                ):
+                    self.assertEqual(server._resolve_instagram_url(original, None), original)
+
+    def test_invalid_instagram_destination_is_not_sent_to_ytdlp(self):
+        with patch.object(server, "validate_public_http_url", side_effect=ValueError("private")):
+            with self.assertRaisesRegex(RuntimeError, "adresi geçersiz"):
+                server._resolve_instagram_url("https://instagram.com/share/abc/", None)
+
+    def test_non_share_login_error_is_preserved(self):
+        session = MagicMock()
+        session.__enter__.return_value = session
+        session.get.return_value = self.response(403)
+        with (
+            patch.object(server.requests, "Session", return_value=session),
+            patch.object(server, "validate_public_http_url"),
+        ):
+            with self.assertRaises(server.InstagramLoginRequired):
+                server._resolve_instagram_url("https://instagram.com/reel/abc/", None)
+
+    def test_unresolved_share_reaches_ytdlp_for_analysis_and_download(self):
+        original = "https://instagram.com/share/abc/"
+        commands = []
+        session = MagicMock()
+        session.__enter__.return_value = session
+        session.get.side_effect = [self.response(200), self.response(200)]
+
+        def execute(cmd, **kwargs):
+            commands.append(cmd)
+            if "-o" in cmd:
+                (Path(directory) / "job.mp4").write_bytes(b"video")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return subprocess.CompletedProcess(cmd, 0, '{"id":"actual"}', "")
+
+        with tempfile.TemporaryDirectory() as directory:
+            cookie_path = Path(directory) / "cookies.txt"
+            cookie_path.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+            with (
+                patch.object(server, "INSTAGRAM_COOKIE_FILE", str(cookie_path)),
+                patch.object(server, "WORK_DIR", directory),
+                patch.object(server, "FFMPEG_PATH", "ffmpeg"),
+                patch.object(server.requests, "Session", return_value=session),
+                patch.object(server, "validate_public_http_url"),
+                patch.object(server, "_execute_ytdlp", side_effect=execute),
+            ):
+                server._run_json(original, "video")
+                server._download_job_to_disk(server.Job(
+                    id="job", kind="video", source=original,
+                ))
+            self.assertEqual([cmd[-1] for cmd in commands], [original, original])
+            for cmd in commands:
+                options = yt_dlp.parse_options(cmd[len(server._ytdlp_prefix()):]).ydl_opts
+                self.assertEqual(options["cookiefile"], str(cookie_path))
+
+    def test_schemeless_instagram_url_is_resolved_without_changing_searches(self):
+        session = MagicMock()
+        session.__enter__.return_value = session
+        session.get.side_effect = [self.response(302, "/reel/actual/"), self.response(200)]
+        with (
+            patch.object(server.requests, "Session", return_value=session),
+            patch.object(server, "validate_public_http_url"),
+        ):
+            self.assertEqual(
+                server._resolve_instagram_url("instagram.com/share/abc/", None),
+                "https://instagram.com/reel/actual/",
+            )
+            search = "ytsearch1:music [live"
+            self.assertEqual(server._resolve_instagram_url(search, None), search)
+
+    def test_analyze_and_resolve_use_redirected_or_original_share_url(self):
+        share_url = "https://instagram.com/share/abc/"
+        reel_url = "https://instagram.com/p/actual/"
+        commands = []
+        job = server.Job(id="redirect-test", kind="video", source=share_url, info_only=True)
+        thread = MagicMock()
+        thread.start.side_effect = lambda: server._work(job)
+        session = MagicMock()
+        session.__enter__.return_value = session
+        session.get.side_effect = [
+            self.response(302, "/p/actual/"), self.response(200),
+            self.response(302, "/p/actual/"), self.response(200),
+            self.response(200), self.response(200),
+        ]
+
+        def execute(cmd, **kwargs):
+            commands.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, '{"id":"actual","formats":[]}', "")
+
+        with tempfile.TemporaryDirectory() as directory:
+            cookie_path = Path(directory) / "cookies.txt"
+            cookie_path.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+            with (
+                patch.object(server, "API_KEY", "test-api-key"),
+                patch.object(server.limiter, "enabled", False),
+                patch.object(server, "INSTAGRAM_COOKIE_FILE", str(cookie_path)),
+                patch.object(server.requests, "Session", return_value=session),
+                patch.object(server, "validate_public_http_url"),
+                patch.object(server, "_unshorten_redirects", side_effect=lambda url: url),
+                patch.object(server, "_execute_ytdlp", side_effect=execute),
+                patch.object(server, "_fallback_regex_scrape", return_value={
+                    "url": "https://cdn.example/photo.jpg", "ext": "jpg",
+                }),
+                patch.object(server, "_direct_proxy_job", return_value="https://vidsave.test/photo"),
+                patch.object(server, "_new_job", return_value=job),
+                patch.object(server, "_update_job_in_db"),
+                patch.object(server.threading, "Thread", return_value=thread),
+            ):
+                client = server.app.test_client()
+                client.environ_base["HTTP_X_API_KEY"] = "test-api-key"
+                analyze = client.post("/api/analyze", json={"url": share_url, "type": "photo"})
+                resolve = client.post("/api/resolve", json={"url": share_url, "info": True})
+                analyze_fallback = client.post("/api/analyze", json={"url": share_url, "type": "photo"})
+                resolve_fallback = client.post("/api/resolve", json={"url": share_url, "info": True})
+
+        self.assertEqual(analyze.status_code, 200)
+        self.assertEqual(resolve.status_code, 200)
+        self.assertEqual(analyze_fallback.status_code, 200)
+        self.assertEqual(resolve_fallback.status_code, 200)
+        self.assertEqual(job.status, "info")
+        self.assertEqual([cmd[-1] for cmd in commands], [reel_url, reel_url, share_url, share_url])
 
 
 if __name__ == "__main__":

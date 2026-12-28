@@ -2,8 +2,11 @@
 
 ## Cloud Run and Firebase Hosting
 
-The root `Dockerfile` installs `backend/requirements.txt` and ffmpeg, and
-starts Gunicorn on the Cloud Run `PORT` (8080 by default). The root
+The root `Dockerfile` installs `backend/requirements.txt` and ffmpeg, verifies
+`/usr/bin/ffmpeg`, and starts Gunicorn on the Cloud Run `PORT` (8080 by default).
+The backend passes this ffmpeg path to yt-dlp when it is available; otherwise
+it searches `PATH` for local installations. Build from the repository root to
+use this Dockerfile; deploying `backend` as source does not use it. The root
 `.dockerignore` only includes the backend files needed by this image; update
 its allowlist if the backend gains additional runtime files.
 
@@ -81,8 +84,12 @@ file. Restart the server after changing the environment variable. If the file
 cannot be created, startup fails. Alternatively, place a Netscape-format cookie
 file at `/secrets/cookies.txt`; Instagram uses it when neither the environment
 variable nor a database cookie is available, and TikTok uses it when the
-environment cookie is not configured. yt-dlp may write to the file, so it must
-be writable by the server. When no Instagram cookies are available or
+environment cookie is not configured. The server copies it to
+`/tmp/cookies.txt` before use, so the mounted secret can remain read-only;
+the temporary directory must be writable. Instagram links are resolved through
+their redirects using the selected cookies and a browser User-Agent. If a
+share link cannot be resolved, yt-dlp receives the original link and attempts
+to resolve it. When no Instagram cookies are available or
 Instagram rejects access, the API reports `INSTAGRAM_LOGIN_REQUIRED`.
 Cookies can expire and access remains subject to Instagram's policies.
 By default Instagram video jobs prefer separate MP4 video and M4A audio streams.

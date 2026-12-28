@@ -1,10 +1,12 @@
 """Test FFmpeg and Bot Shield Configuration."""
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import app as root_app
 import backend.app as backend_app
 import backend.server as server
+import yt_dlp
 
 
 class FfmpegShieldTests(unittest.TestCase):
@@ -48,6 +50,24 @@ class FfmpegShieldTests(unittest.TestCase):
     def test_audio_format_selector_uses_bestaudio(self):
         selector = server._format_selector("audio")
         self.assertIn("bestaudio", selector)
+
+    def test_ffmpeg_location_is_passed_to_ytdlp(self):
+        with patch.object(server, "FFMPEG_PATH", "/usr/bin/ffmpeg"):
+            args = server._base_args()
+        options = yt_dlp.parse_options(args[len(server._ytdlp_prefix()):]).ydl_opts
+        self.assertEqual(options["ffmpeg_location"], "/usr/bin/ffmpeg")
+
+        with patch.object(server, "FFMPEG_PATH", None):
+            self.assertNotIn("--ffmpeg-location", server._base_args())
+
+    def test_ffmpeg_prefers_system_path_and_falls_back_to_path(self):
+        with patch.object(server.shutil, "which", return_value="/usr/bin/ffmpeg") as which:
+            self.assertEqual(server._find_ffmpeg(), "/usr/bin/ffmpeg")
+            which.assert_called_once_with("/usr/bin/ffmpeg")
+        with patch.object(server.shutil, "which", side_effect=[None, "local-ffmpeg"]):
+            self.assertEqual(server._find_ffmpeg(), "local-ffmpeg")
+        with patch.object(server.shutil, "which", return_value=None):
+            self.assertIsNone(server._find_ffmpeg())
 
 
 if __name__ == "__main__":

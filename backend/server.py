@@ -27,6 +27,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import hmac
+import http.cookiejar
 from contextlib import closing, contextmanager
 import json
 import logging
@@ -62,6 +63,7 @@ _load_environment()
 
 INSTAGRAM_COOKIE_PATH = "/tmp/instagram_cookies.txt"
 SECRET_COOKIE_PATH = Path("/secrets/cookies.txt")
+WRITABLE_COOKIE_PATH = Path("/tmp/cookies.txt")
 
 
 def _configure_instagram_cookies() -> str | None:
@@ -177,7 +179,13 @@ os.makedirs(WORK_DIR, exist_ok=True)
 
 # yt-dlp can be invoked as a module or as a standalone binary.
 YTDLP_CMD = os.environ.get("VIDSAVE_YTDLP", "").strip() or None
-FFMPEG_PATH = shutil.which("ffmpeg")
+
+
+def _find_ffmpeg() -> str | None:
+    return shutil.which("/usr/bin/ffmpeg") or shutil.which("ffmpeg")
+
+
+FFMPEG_PATH = _find_ffmpeg()
 # Used to verify that a delivered file really contains the streams we promise.
 FFPROBE_PATH = shutil.which("ffprobe")
 
@@ -627,13 +635,36 @@ class InstagramLoginRequired(RuntimeError):
 
 
 def _is_instagram_url(url: str) -> bool:
+    if "://" not in url:
+        if not re.match(
+            r"^(?:[^/?#:]+\.)*(?:instagram\.com|instagr\.am)(?::\d+)?(?:[/?#]|$)",
+            url, re.I,
+        ):
+            return False
+        url = f"https://{url}"
     host = (urllib.parse.urlsplit(url).hostname or "").lower()
     return any(host == domain or host.endswith("." + domain)
                for domain in ("instagram.com", "instagr.am"))
 
 
 def _secret_cookie_file() -> str | None:
-    return str(SECRET_COOKIE_PATH) if SECRET_COOKIE_PATH.is_file() else None
+    if not SECRET_COOKIE_PATH.is_file():
+        return None
+
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=WRITABLE_COOKIE_PATH.parent, prefix=".cookies-", delete=False
+        ) as cookie_file:
+            temporary_path = cookie_file.name
+        shutil.copyfile(SECRET_COOKIE_PATH, temporary_path)
+        os.replace(temporary_path, WRITABLE_COOKIE_PATH)
+    except OSError as exc:
+        raise RuntimeError("Gizli çerez dosyası kopyalanamadı.") from exc
+    finally:
+        if temporary_path and os.path.exists(temporary_path):
+            os.unlink(temporary_path)
+    return str(WRITABLE_COOKIE_PATH)
 
 
 @contextmanager
@@ -650,6 +681,79 @@ def _instagram_cookie_file(url: str):
     if not cookiefile:
         raise InstagramLoginRequired()
     yield cookiefile
+
+
+def _resolve_instagram_url(url: str, cookiefile: str | None) -> str:
+    if not _is_instagram_url(url):
+        return url
+    original_url = url
+    if "://" not in url:
+        url = f"https://{url}"
+    is_share = urllib.parse.urlsplit(url).path.startswith("/share/")
+
+    def redirect_failed(message: str, error: Exception | None = None) -> str:
+        if is_share:
+            logging.warning("Instagram yönlendirmesi başarısız; yt-dlp denenecek: %s", message)
+            return original_url
+        if isinstance(error, InstagramLoginRequired):
+            raise error
+        raise RuntimeError(message) from error
+
+    if requests is None:
+        return redirect_failed("Instagram yönlendirmesi için requests gerekli.")
+
+    cookies = http.cookiejar.MozillaCookieJar(cookiefile)
+    if cookiefile:
+        try:
+            cookies.load(ignore_discard=True, ignore_expires=True)
+        except (OSError, http.cookiejar.LoadError) as exc:
+            raise RuntimeError("Instagram çerez dosyası okunamadı.") from exc
+
+    current = url
+    with requests.Session() as session:
+        session.cookies.update(cookies)
+        for _ in range(6):
+            try:
+                validate_public_http_url(current)
+            except ValueError as exc:
+                raise RuntimeError("Instagram yönlendirme adresi geçersiz.") from exc
+            try:
+                with session.get(
+                    current,
+                    headers={"User-Agent": BROWSER_UA},
+                    allow_redirects=False,
+                    timeout=10,
+                    stream=True,
+                ) as response:
+                    status = response.status_code
+                    location = response.headers.get("Location")
+            except requests.RequestException as exc:
+                return redirect_failed("Instagram yönlendirmesi çözülemedi.", exc)
+
+            if status not in (301, 302, 303, 307, 308):
+                if status in (401, 403):
+                    return redirect_failed(_INSTAGRAM_LOGIN_MESSAGE, InstagramLoginRequired())
+                if status >= 400:
+                    return redirect_failed(f"Instagram yönlendirme isteği başarısız: HTTP {status}.")
+                if urllib.parse.urlsplit(current).path.startswith("/share/"):
+                    return redirect_failed("Instagram paylaşım bağlantısı yönlendirilmedi.")
+                return current
+            if not location:
+                return redirect_failed("Instagram yönlendirme hedefi eksik.")
+            try:
+                target = urllib.parse.urljoin(current, location)
+                is_instagram_target = _is_instagram_url(target)
+            except ValueError:
+                is_instagram_target = False
+            if not is_instagram_target:
+                raise RuntimeError("Instagram yönlendirme hedefi geçersiz.")
+            target_path = urllib.parse.urlsplit(target).path
+            if target_path.startswith("/accounts/login"):
+                if re.match(r"^/(?:reel|p|tv)/[^/]+", urllib.parse.urlsplit(current).path):
+                    return current
+                return redirect_failed(_INSTAGRAM_LOGIN_MESSAGE, InstagramLoginRequired())
+            current = target
+    return redirect_failed("Instagram yönlendirme sınırı aşıldı.")
 
 
 def _raise_ytdlp_error(url: str, message: str) -> None:
@@ -813,6 +917,8 @@ ydl_opts: dict[str, Any] = {
     "http_chunk_size": 1024 * 1024,  # 1MB dengeli parça sınırı
 }
 YTDLP_UNIVERSAL_OPTS: dict[str, Any] = ydl_opts
+if FFMPEG_PATH:
+    ydl_opts["ffmpeg_location"] = FFMPEG_PATH
 if INSTAGRAM_COOKIE_FILE:
     ydl_opts["cookiefile"] = INSTAGRAM_COOKIE_FILE
 
@@ -1468,8 +1574,9 @@ def _run_json(
     ``formats=True`` asks for the *full* format list (used by the quality probe)
     instead of the single format matching ``height``.
     """
-    is_search = _is_search_source(url)
     with _instagram_cookie_file(url) as cookiefile:
+        url = _resolve_instagram_url(url, cookiefile)
+        is_search = _is_search_source(url)
         cmd = _base_args(
             allow_playlist_items=is_search, source_url=url, cookiefile=cookiefile
         ) + ["-J", "--no-download"]
@@ -1835,6 +1942,7 @@ def _download_job_to_disk(job: Job, target_source: str | None = None) -> str:
                 print(f"[VidSave Backend Progress] Job {job.id[:8]}: {job.percent_str}")
 
     with _instagram_cookie_file(src) as cookiefile:
+        src = _resolve_instagram_url(src, cookiefile)
         cmd = _base_args(
             allow_playlist_items=_is_search_source(src),
             cookiefile=cookiefile,
