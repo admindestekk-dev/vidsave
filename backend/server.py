@@ -61,6 +61,7 @@ def _load_environment(dotenv_path: Path | None = None) -> None:
 _load_environment()
 
 INSTAGRAM_COOKIE_PATH = "/tmp/instagram_cookies.txt"
+SECRET_COOKIE_PATH = Path("/secrets/cookies.txt")
 
 
 def _configure_instagram_cookies() -> str | None:
@@ -631,13 +632,21 @@ def _is_instagram_url(url: str) -> bool:
                for domain in ("instagram.com", "instagr.am"))
 
 
+def _secret_cookie_file() -> str | None:
+    return str(SECRET_COOKIE_PATH) if SECRET_COOKIE_PATH.is_file() else None
+
+
 @contextmanager
 def _instagram_cookie_file(url: str):
     if not _is_instagram_url(url):
         yield None
         return
 
-    cookiefile = INSTAGRAM_COOKIE_FILE or _get_platform_cookie_file("instagram")
+    cookiefile = (
+        INSTAGRAM_COOKIE_FILE
+        or _get_platform_cookie_file("instagram")
+        or _secret_cookie_file()
+    )
     if not cookiefile:
         raise InstagramLoginRequired()
     yield cookiefile
@@ -1268,7 +1277,7 @@ def _base_args(
         args += ["--referer", referer]
     effective_cookiefile = INSTAGRAM_COOKIE_FILE or (
         cookiefile if cookiefile and os.path.exists(cookiefile) else None
-    )
+    ) or (_secret_cookie_file() if is_tiktok else None)
     if effective_cookiefile:
         args += ["--cookies", effective_cookiefile]
     elif COOKIES_BROWSER:

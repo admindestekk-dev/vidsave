@@ -5,6 +5,7 @@ set -o errexit
 echo "===> Python bagimliliklari kuruluyor..."
 python -m pip install --upgrade pip
 pip install -r requirements.txt 2>/dev/null || pip install -r backend/requirements.txt
+python -m pip install --upgrade yt-dlp
 
 echo "===> ffmpeg kontrol ediliyor..."
 mkdir -p bin

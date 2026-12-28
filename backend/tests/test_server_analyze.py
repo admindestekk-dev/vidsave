@@ -128,9 +128,62 @@ class AnalyzeEndpointTests(unittest.TestCase):
         with (
             patch.object(server, "INSTAGRAM_COOKIE_FILE", None),
             patch.object(server, "_get_platform_cookie_file", return_value="db-cookie.txt"),
+            patch.object(server, "_secret_cookie_file", return_value="secret-cookie.txt"),
         ):
             with server._instagram_cookie_file("https://instagram.com/reel/abc/") as path:
                 self.assertEqual(path, "db-cookie.txt")
+
+    def test_secret_cookie_is_used_for_instagram_and_tiktok_operations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cookie_path = Path(directory) / "cookies.txt"
+            cookie_path.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+            commands = []
+
+            def execute(cmd, **kwargs):
+                commands.append(cmd)
+                if "-o" in cmd:
+                    (Path(directory) / "job.mp4").write_bytes(b"video")
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
+                return subprocess.CompletedProcess(cmd, 0, '{"id":"video123"}', "")
+
+            with (
+                patch.object(server, "INSTAGRAM_COOKIE_FILE", None),
+                patch.object(server, "SECRET_COOKIE_PATH", cookie_path),
+                patch.object(server, "_get_platform_cookie_file", return_value=None),
+                patch.object(server, "WORK_DIR", directory),
+                patch.object(server, "FFMPEG_PATH", "ffmpeg"),
+                patch.object(server, "_execute_ytdlp", side_effect=execute),
+            ):
+                for url in (
+                    "https://instagram.com/reel/abc/",
+                    "https://www.tiktok.com/@user/video/123",
+                ):
+                    with self.subTest(url=url):
+                        server._run_json(url, "video")
+                        server._download_job_to_disk(server.Job(
+                            id="job", kind="video", source=url,
+                        ))
+                other_args = server._base_args(source_url="https://example.com/video")
+
+            self.assertEqual(len(commands), 4)
+            for args in commands:
+                options = yt_dlp.parse_options(args[len(server._ytdlp_prefix()):]).ydl_opts
+                self.assertEqual(options["cookiefile"], str(cookie_path))
+            self.assertNotIn("--cookies", other_args)
+
+    def test_missing_secret_cookie_preserves_existing_fallbacks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(server, "INSTAGRAM_COOKIE_FILE", None),
+                patch.object(server, "SECRET_COOKIE_PATH", Path(directory) / "missing.txt"),
+                patch.object(server, "_get_platform_cookie_file", return_value=None),
+                patch.object(server, "COOKIES_BROWSER", None),
+            ):
+                with self.assertRaises(server.InstagramLoginRequired):
+                    with server._instagram_cookie_file("https://instagram.com/reel/abc/"):
+                        pass
+                args = server._base_args(source_url="https://tiktok.com/@user/video/123")
+                self.assertNotIn("--cookies", args)
 
     def test_empty_cookie_environment_does_not_use_existing_file(self):
         with tempfile.TemporaryDirectory() as directory:

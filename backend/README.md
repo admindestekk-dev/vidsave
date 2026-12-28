@@ -66,6 +66,8 @@ Install `backend/requirements.txt` (the root requirements file is used by Render
 TikTok extraction uses yt-dlp's Chrome impersonation with `curl-cffi` and its
 `app_info` extractor option, which tries the mobile API before the webpage.
 Both dependencies must be installed in the same Python environment as yt-dlp.
+The requirements files leave yt-dlp unpinned; a fresh installation uses the
+latest available release. Render's build also upgrades an existing installation.
 Impersonation does not guarantee access: private content, regional restrictions,
 rate limits, or a platform HTTP 403 can still prevent a download.
 
@@ -76,7 +78,11 @@ Keep this value secret and outside version control. At startup the server
 writes it to `/tmp/instagram_cookies.txt` (with owner-only permissions on
 POSIX systems) and passes the file to all yt-dlp invocations. yt-dlp may update that temporary
 file. Restart the server after changing the environment variable. If the file
-cannot be created, startup fails. When no Instagram cookies are available or
+cannot be created, startup fails. Alternatively, place a Netscape-format cookie
+file at `/secrets/cookies.txt`; Instagram uses it when neither the environment
+variable nor a database cookie is available, and TikTok uses it when the
+environment cookie is not configured. yt-dlp may write to the file, so it must
+be writable by the server. When no Instagram cookies are available or
 Instagram rejects access, the API reports `INSTAGRAM_LOGIN_REQUIRED`.
 Cookies can expire and access remains subject to Instagram's policies.
 By default Instagram video jobs prefer separate MP4 video and M4A audio streams.

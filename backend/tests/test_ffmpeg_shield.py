@@ -37,7 +37,7 @@ class FfmpegShieldTests(unittest.TestCase):
                     "flask-limiter",
                     "python-dotenv>=1.0,<2",
                     "requests",
-                    "yt-dlp>=2026.11.23",
+                    "yt-dlp",
                     "curl-cffi>=0.17.0",
                     "gunicorn",
                     "firebase-admin>=6.5,<8",
