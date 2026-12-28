@@ -5,10 +5,10 @@
 The root `Dockerfile` installs `backend/requirements.txt` and ffmpeg, verifies
 `/usr/bin/ffmpeg`, and starts Gunicorn on the Cloud Run `PORT` (8080 by default).
 The backend passes this ffmpeg path to yt-dlp when it is available; otherwise
-it searches `PATH` for local installations. Build from the repository root to
-use this Dockerfile; deploying `backend` as source does not use it. The root
-`.dockerignore` only includes the backend files needed by this image; update
-its allowlist if the backend gains additional runtime files.
+it searches `PATH` for local installations. The `backend/Dockerfile` provides
+the same runtime when deploying `backend` as the source directory. Both
+`.dockerignore` files allow only the backend files needed by the image; update
+their allowlists if the backend gains additional runtime files.
 
 `firebase.json` serves the existing `public` directory and forwards `/api/**`
 and `/download` to the Cloud Run service `vidsave-backend` in `us-central1`.
@@ -17,7 +17,9 @@ the actual service. Configure Cloud Run to allow unauthenticated invocation so
 Firebase Hosting can reach it; the backend still requires its API key. Supply
 `VIDSAVE_API_KEY` and any other required credentials as Cloud Run secrets or
 environment variables, not in the container image. Deploy the service before
-deploying Firebase Hosting.
+deploying Firebase Hosting. After deployment, an authenticated request to
+`/api/health` should report `canTranscode: true` and
+`ffmpeg: "/usr/bin/ffmpeg"`.
 
 This configuration alone does not make the backend state durable or
 multi-instance safe: job state and temporary files are local to an instance,
