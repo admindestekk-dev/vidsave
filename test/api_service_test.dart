@@ -90,6 +90,44 @@ void main() {
       );
     });
 
+    test('device-only HLS downloads bypass backend analysis', () async {
+      final previous = ApiService.instance;
+      final requests = <RequestOptions>[];
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            requests.add(options);
+            handler.next(options);
+          },
+        ),
+      );
+      ApiService.setInstance(
+        ApiService(
+          settingsStore: const _SettingsStore(
+            BackendSettings(
+              baseUrl: 'https://configured.example',
+              apiKey: 'test-key',
+            ),
+          ),
+          dioClient: dio,
+        ),
+      );
+      addTearDown(() => ApiService.setInstance(previous));
+
+      await expectLater(
+        UnifiedDownloadEngine.instance.download(
+          rawUrl: 'https://cdn.example/video/playlist.m3u8?token=local-only',
+          type: 'video',
+          deviceOnly: true,
+          showSystemNotifications: false,
+          showDownloadInterstitial: false,
+        ),
+        throwsA(isA<UnsupportedError>()),
+      );
+      expect(requests, isEmpty);
+    });
+
     test('Instagram download and preview surface backend errors without local fallback', () async {
       final previous = ApiService.instance;
       final requests = <RequestOptions>[];

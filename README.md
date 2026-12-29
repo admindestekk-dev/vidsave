@@ -15,6 +15,12 @@ copied link.
 
 The Browser tab opens web addresses or Google searches, and offers the existing
 download flow when an HTML5 video starts playing. YouTube pages are excluded.
+The **Uzun Video İndir** card opens this browser with a playback hint. Direct
+MP4 streams are written to the device in chunks; HLS (`.m3u8`) playlists are
+downloaded and muxed locally with FFmpeg instead of being sent to the backend.
+On Android, this flow runs in the existing foreground download service with a
+progress notification and partial wake lock, then exports the completed video
+to the public gallery.
 The private vault remains accessible from the Downloads screen. Android allows
 HTTP pages for the browser; HTTP traffic is unencrypted, so prefer HTTPS.
 

@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
@@ -17,6 +18,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugins.GeneratedPluginRegistrant
+import org.json.JSONObject
 import java.util.ArrayDeque
 import java.util.Locale
 
@@ -24,6 +26,8 @@ class ExternalShareDownloadService : Service() {
     companion object {
         const val EXTRA_SHARED_URL = "shared_media_url"
         const val EXTRA_MEDIA_TYPE = "shared_media_type"
+        const val EXTRA_DOWNLOAD_HEADERS = "download_headers_json"
+        const val EXTRA_DEVICE_ONLY = "device_only"
         const val PREFERENCES = "external_share_download"
         private const val CHANNEL_ID = "vidsave_share_download"
         private const val COMPLETE_CHANNEL_ID = "vidsave_share_complete"
@@ -38,6 +42,8 @@ class ExternalShareDownloadService : Service() {
         val type: String,
         val key: String,
         val token: String,
+        val headers: Map<String, String>,
+        val deviceOnly: Boolean,
     )
     private val pendingUrls = ArrayDeque<QueuedDownload>()
     private var activeQueuedDownload: QueuedDownload? = null
@@ -48,6 +54,7 @@ class ExternalShareDownloadService : Service() {
     private var lastFileName: String? = null
     private var lastError: String? = null
     private lateinit var notificationManager: NotificationManager
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -57,11 +64,22 @@ class ExternalShareDownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.getBooleanExtra(EXTRA_DEVICE_ONLY, false) == true) {
+            acquireWakeLock()
+        }
         val sharedUrl = intent?.getStringExtra(EXTRA_SHARED_URL)
         val mediaType = normalizeMediaType(intent?.getStringExtra(EXTRA_MEDIA_TYPE))
         var rejectedDuplicate = false
         if (!sharedUrl.isNullOrBlank()) {
             val url = sharedUrl.trim()
+            val headers = try {
+                parseDownloadHeaders(intent.getStringExtra(EXTRA_DOWNLOAD_HEADERS))
+            } catch (error: Exception) {
+                Log.e("VidSaveShare", "Download headers could not be decoded", error)
+                lastError = "İndirme başlıkları okunamadı."
+                finishDownloads(success = false)
+                return START_NOT_STICKY
+            }
             val reservation = DownloadRequestRegistry.enqueue(
                 applicationContext,
                 url,
@@ -69,7 +87,14 @@ class ExternalShareDownloadService : Service() {
             )
             if (reservation != null) {
                 pendingUrls.addLast(
-                    QueuedDownload(url, mediaType, reservation.first, reservation.second),
+                    QueuedDownload(
+                        url,
+                        mediaType,
+                        reservation.first,
+                        reservation.second,
+                        headers,
+                        intent.getBooleanExtra(EXTRA_DEVICE_ONLY, false),
+                    ),
                 )
             } else {
                 rejectedDuplicate = true
@@ -136,6 +161,8 @@ class ExternalShareDownloadService : Service() {
                                 "type" to next.type,
                                 "deduplicationKey" to next.key,
                                 "deduplicationToken" to next.token,
+                                "headers" to next.headers,
+                                "deviceOnly" to next.deviceOnly,
                             )
                         )
                     }
@@ -194,6 +221,28 @@ class ExternalShareDownloadService : Service() {
             else -> "video"
         }
 
+    private fun parseDownloadHeaders(json: String?): Map<String, String> {
+        if (json.isNullOrBlank()) return emptyMap()
+        val objectValue = JSONObject(json)
+        return buildMap {
+            val keys = objectValue.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                put(key, objectValue.optString(key))
+            }
+        }
+    }
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:media-download")
+            .apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+    }
+
     private fun updateProgress(progress: Int?, speed: String) {
         val percent = progress?.coerceIn(0, 100)
         val message = if (percent == null) {
@@ -249,6 +298,8 @@ class ExternalShareDownloadService : Service() {
 
         @Suppress("DEPRECATION")
         stopForeground(true)
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
         stopSelf()
     }
 
@@ -362,6 +413,8 @@ class ExternalShareDownloadService : Service() {
 
     override fun onDestroy() {
         releaseQueueReservations()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
         methodChannel?.setMethodCallHandler(null)
         engine?.destroy()
         engine = null

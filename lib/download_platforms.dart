@@ -425,6 +425,82 @@ class DownloadCategoryCard extends StatelessWidget {
   }
 }
 
+class LongVideoDownloadCard extends StatelessWidget {
+  const LongVideoDownloadCard({super.key, required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return Material(
+      color: Colors.white,
+      elevation: 3,
+      shadowColor: const Color(0xFF0A5B63).withValues(alpha: 0.25),
+      borderRadius: BorderRadius.circular(18),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF087E8B), Color(0xFF0A5B63)],
+                  ),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: const Icon(
+                  Icons.video_file_rounded,
+                  color: Colors.white,
+                  size: 28,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      l10n.text('long_video_download_title'),
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF172B3A),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      l10n.text('long_video_download_subtitle'),
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Color(0xFF74838D),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                Icons.arrow_forward_ios_rounded,
+                size: 16,
+                color: Theme.of(context).primaryColor,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The square logo badge, optionally overlaid with a letter.
 /// The letter is also used as a fallback for missing images.
 class PlatformLogo extends StatelessWidget {

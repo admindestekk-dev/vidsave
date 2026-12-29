@@ -48,6 +48,19 @@ void main() {
     });
   });
 
+  test('recognizes HLS manifests with query parameters', () {
+    expect(
+      isHlsManifestUrl(
+        Uri.parse('https://cdn.example/video/playlist.m3u8?token=test'),
+      ),
+      isTrue,
+    );
+    expect(
+      isHlsManifestUrl(Uri.parse('https://cdn.example/video.mp4')),
+      isFalse,
+    );
+  });
+
   group('LocalFFmpegService Tests', () {
     test('isSupported check works in test environment', () {
       expect(LocalFFmpegService.instance.isSupported, isFalse);

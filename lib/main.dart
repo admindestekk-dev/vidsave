@@ -37,6 +37,7 @@ import 'home_screen.dart';
 import 'admob_banner_widget.dart';
 import 'admob_service.dart';
 import 'services/download_manager.dart';
+import 'services/long_video_download_service.dart';
 import 'services/micro_toast.dart';
 import 'services/review_service.dart';
 import 'services/status_saver_service.dart';
@@ -56,6 +57,13 @@ void externalShareDownloadEntrypoint() {
   unawaited(_runExternalShareDownloads());
 }
 
+Map<String, String> _downloadHeadersFrom(Object? value) {
+  if (value is! Map) return const {};
+  return value.map(
+    (key, headerValue) => MapEntry(key.toString(), headerValue.toString()),
+  );
+}
+
 Future<void> _runExternalShareDownloads() async {
   var succeeded = 0;
   var failed = 0;
@@ -73,11 +81,15 @@ Future<void> _runExternalShareDownloads() async {
       String? deduplicationKey;
       String? deduplicationToken;
       String downloadType = 'video';
+      Map<String, String> downloadHeaders = const {};
+      var deviceOnly = false;
       if (item is Map) {
         url = item['url']?.toString();
         downloadType = item['type']?.toString() ?? 'video';
         deduplicationKey = item['deduplicationKey']?.toString();
         deduplicationToken = item['deduplicationToken']?.toString();
+        downloadHeaders = _downloadHeadersFrom(item['headers']);
+        deviceOnly = item['deviceOnly'] == true;
       } else if (item is String) {
         url = item;
       }
@@ -91,6 +103,8 @@ Future<void> _runExternalShareDownloads() async {
           downloadType = item['type']?.toString() ?? 'video';
           deduplicationKey = item['deduplicationKey']?.toString();
           deduplicationToken = item['deduplicationToken']?.toString();
+          downloadHeaders = _downloadHeadersFrom(item['headers']);
+          deviceOnly = item['deviceOnly'] == true;
         } else if (item is String) {
           url = item;
         }
@@ -119,6 +133,8 @@ Future<void> _runExternalShareDownloads() async {
           type: downloadType,
           deduplicationKey: deduplicationKey,
           deduplicationToken: deduplicationToken,
+          downloadHeaders: downloadHeaders,
+          deviceOnly: deviceOnly,
           showSystemNotifications: false,
           showDownloadInterstitial: false,
           onProgress: (_, _, progress, speed, _) {
@@ -366,6 +382,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
   bool _isCheckingClipboard = false;
   bool _isClipboardPromptShowing = false;
   bool _browserTabInitialized = false;
+  bool _longVideoBrowserMode = false;
   bool _statusSaverTabInitialized = false;
   String? _browserSearch;
   int _browserSearchId = 0;
@@ -701,10 +718,60 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
 
   void _onDestinationSelected(int index) {
     setState(() {
+      if (index != _browserIndex) _longVideoBrowserMode = false;
       if (index == _browserIndex) _browserTabInitialized = true;
       if (index == _statusSaverIndex) _statusSaverTabInitialized = true;
       _selectedIndex = index;
     });
+  }
+
+  void _openLongVideoBrowser() {
+    setState(() {
+      _longVideoBrowserMode = true;
+      _browserTabInitialized = true;
+      _selectedIndex = _browserIndex;
+    });
+  }
+
+  Future<void> _startLongVideoDownload(
+    String url,
+    Map<String, String> headers,
+  ) async {
+    try {
+      if (Platform.isAndroid) {
+        await LongVideoDownloadService.start(url: url, headers: headers);
+      } else {
+        final file = await UnifiedDownloadEngine.instance.download(
+          rawUrl: url,
+          type: 'video',
+          downloadHeaders: headers,
+          deviceOnly: true,
+        );
+        if (mounted) {
+          showMicroToast(
+            context,
+            message:
+                'Başarıyla indirildi: ${file.path.split(Platform.pathSeparator).last}',
+            isSuccess: true,
+          );
+        }
+        return;
+      }
+      if (mounted) {
+        showMicroToast(
+          context,
+          message: 'Uzun video indirmesi başladı.',
+          isLoading: true,
+        );
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Uzun video ön plan servisi başlatılamadı: $error\n$stackTrace');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('İndirme başlatılamadı: $error')),
+        );
+      }
+    }
   }
 
   void _searchInBrowser(String query) {
@@ -805,8 +872,10 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
                   searchQuery: _browserSearch,
                   searchId: _browserSearchId,
                   isActive: _selectedIndex == _browserIndex,
-                  onDownload: (url, headers) =>
-                      _showClipboardPrompt(url, downloadHeaders: headers),
+                  showLongVideoHint: _longVideoBrowserMode,
+                  onDownload: (url, headers) => _longVideoBrowserMode
+                      ? _startLongVideoDownload(url, headers)
+                      : _showClipboardPrompt(url, downloadHeaders: headers),
                 )
               : const SizedBox.shrink(),
           _DownloadPage(
@@ -814,6 +883,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
             qualityResolver: widget.mediaResolver ?? _backendResolver,
             downloader: _mediaDownloader,
             onSearch: _searchInBrowser,
+            onLongVideoDownload: _openLongVideoBrowser,
             musicPlayerFactory: widget.musicPlayerFactory,
             videoPlayerControllerFactory: widget.videoPlayerControllerFactory,
           ),
@@ -915,6 +985,7 @@ class _DownloadPage extends StatefulWidget {
     required this.qualityResolver,
     required this.downloader,
     required this.onSearch,
+    required this.onLongVideoDownload,
     this.musicPlayerFactory,
     this.videoPlayerControllerFactory,
   });
@@ -923,6 +994,7 @@ class _DownloadPage extends StatefulWidget {
   final MediaResolver qualityResolver;
   final MediaDownloader downloader;
   final ValueChanged<String> onSearch;
+  final VoidCallback onLongVideoDownload;
   final AudioPlayerFactory? musicPlayerFactory;
   final VideoPlayerControllerFactory? videoPlayerControllerFactory;
 
@@ -1129,6 +1201,8 @@ class _DownloadPageState extends State<_DownloadPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             QuickDownloadWindow(onSearch: widget.onSearch),
+            const SizedBox(height: 16),
+            LongVideoDownloadCard(onTap: widget.onLongVideoDownload),
             // Aktif olarak devam eden indirmeler varsa doğrudan Ana Ekranda canlı göster
             ValueListenableBuilder<List<ActiveDownloadTask>>(
               valueListenable: DownloadManager.instance.activeTasksNotifier,

@@ -134,6 +134,7 @@ class UnifiedDownloadEngine {
     Map<String, String> downloadHeaders = const {},
     int? minimumDownloadBytes,
     String? invalidMediaMessage,
+    bool deviceOnly = false,
     void Function(
       int received,
       int? total,
@@ -222,7 +223,8 @@ class UnifiedDownloadEngine {
           !isPhoto && effectiveHeight != null && effectiveHeight > 0;
 
       AnalyzeResult? analyzeResult;
-      if (!hasSelectedQuality &&
+      if (!deviceOnly &&
+          !hasSelectedQuality &&
           !isCustomTestResolver &&
           (isInstagram ||
               isSegmentedManifestUrl ||
@@ -487,7 +489,7 @@ class UnifiedDownloadEngine {
         }
       }
 
-      if (isSegmentedManifestUrl && !hasSelectedQuality) {
+      if (!deviceOnly && isSegmentedManifestUrl && !hasSelectedQuality) {
         throw const ApiException(
           'Backend .m3u8 akışını indirilebilir videoya dönüştüremedi.',
         );
@@ -500,6 +502,13 @@ class UnifiedDownloadEngine {
           ? DownloadKind.audio
           : (isPhoto ? DownloadKind.photo : DownloadKind.video);
       final effectiveUri = Uri.tryParse(targetUrl) ?? Uri.parse(rawUrl);
+      final isDirectLocalMedia =
+          isDirectMediaUrl(effectiveUri) || isHlsManifestUrl(effectiveUri);
+      if (deviceOnly && !isDirectLocalMedia) {
+        throw const MediaResolverException(
+          'Oynatıcıdan doğrudan medya akışı algılanamadı. Videoyu oynatıp tekrar deneyin.',
+        );
+      }
 
       final MediaResolver resolver;
       if (hasSelectedQuality) {
@@ -513,14 +522,29 @@ class UnifiedDownloadEngine {
             ? fallbackResolver
             : ClientMediaResolver();
       }
-      final resolvedMedia = await resolver.resolve(
-        effectiveUri,
-        kind,
-        height: effectiveHeight,
-        startTime: startTime,
-        endTime: endTime,
-        audioEffect: audioEffect,
-      );
+      final directFileName = effectiveUri.pathSegments.isEmpty
+          ? 'uzun_video_${DateTime.now().millisecondsSinceEpoch}.mp4'
+          : effectiveUri.pathSegments.last;
+      final resolvedMedia = deviceOnly
+          ? ResolvedMedia(
+              url: effectiveUri,
+              fileName: isHlsManifestUrl(effectiveUri)
+                  ? directFileName.replaceFirst(
+                      RegExp(r'\.m3u8$', caseSensitive: false),
+                      '.mp4',
+                    )
+                  : directFileName,
+              mimeType: isHlsManifestUrl(effectiveUri) ? 'video/mp4' : null,
+              downloadHeaders: downloadHeaders,
+            )
+          : await resolver.resolve(
+              effectiveUri,
+              kind,
+              height: effectiveHeight,
+              startTime: startTime,
+              endTime: endTime,
+              audioEffect: audioEffect,
+            );
       final resolvedDownloadHeaders = {
         ...resolvedMedia.downloadHeaders,
         ...downloadHeaders,

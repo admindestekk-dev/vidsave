@@ -14,6 +14,7 @@ class BrowserScreen extends StatefulWidget {
     this.searchQuery,
     this.searchId = 0,
     this.isActive = true,
+    this.showLongVideoHint = false,
   });
 
   final Future<void> Function(String url, Map<String, String> headers)
@@ -21,6 +22,7 @@ class BrowserScreen extends StatefulWidget {
   final String? searchQuery;
   final int searchId;
   final bool isActive;
+  final bool showLongVideoHint;
 
   @override
   State<BrowserScreen> createState() => BrowserScreenState();
@@ -297,6 +299,35 @@ class BrowserScreenState extends State<BrowserScreen> {
     return SafeArea(
       child: Column(
         children: [
+          if (widget.showLongVideoHint)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+              child: Card(
+                color: const Color(0xFFE5F3F4),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.info_outline_rounded,
+                        color: Color(0xFF17656D),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          AppLocalizations.of(context)
+                              .text('long_video_browser_tip'),
+                          style: const TextStyle(
+                            color: Color(0xFF17656D),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.all(12),
             child: TextField(

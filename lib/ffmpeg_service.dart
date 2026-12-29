@@ -29,6 +29,68 @@ class LocalFFmpegService {
       (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) &&
       !isTestEnvironment;
 
+  /// Downloads an HLS playlist and muxes its segments directly into an MP4.
+  Future<File> downloadHls({
+    required Uri manifestUrl,
+    required File outputFile,
+    Map<String, String> headers = const {},
+    Duration timeout = const Duration(minutes: 30),
+    void Function(int receivedBytes, int? totalBytes)? onProgress,
+  }) async {
+    if (!isSupported) {
+      throw UnsupportedError(
+        'Bu cihazda FFmpeg ile HLS indirme desteklenmiyor.',
+      );
+    }
+
+    await outputFile.parent.create(recursive: true);
+    if (await outputFile.exists()) await outputFile.delete();
+
+    final requestHeaders = headers.entries
+        .where((entry) => entry.key.trim().isNotEmpty)
+        .map((entry) => '${entry.key}: ${entry.value}\r\n')
+        .join();
+    final args = <String>[
+      '-y',
+      '-rw_timeout',
+      timeout.inMicroseconds.toString(),
+      if (requestHeaders.isNotEmpty) ...['-headers', requestHeaders],
+      '-i',
+      manifestUrl.toString(),
+      '-c',
+      'copy',
+      '-movflags',
+      '+faststart',
+      outputFile.path,
+    ];
+
+    final completer = Completer<File>();
+    await FFmpegKit.executeWithArgumentsAsync(
+      args,
+      (session) async {
+        final returnCode = await session.getReturnCode();
+        if (ReturnCode.isSuccess(returnCode) && await outputFile.exists()) {
+          completer.complete(outputFile);
+          return;
+        }
+
+        final failTrace = await session.getFailStackTrace();
+        final output = await session.getOutput();
+        if (await outputFile.exists()) await outputFile.delete();
+        completer.completeError(
+          Exception(
+            'HLS akışı cihaza indirilemedi (rc: $returnCode). '
+            '$failTrace $output',
+          ),
+        );
+      },
+      null,
+      (statistics) => onProgress?.call(statistics.getSize(), null),
+    );
+
+    return completer.future;
+  }
+
   /// Merges separate video and audio files into a unified MP4 file.
   Future<File> mergeVideoAndAudio({
     required File videoFile,

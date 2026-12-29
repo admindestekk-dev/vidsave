@@ -156,6 +156,37 @@ void main() {
     expect(platform.controller.url!.queryParameters['q'], 'sanatçı & şarkı');
   });
 
+  testWidgets('long-video card opens browser with the playback hint', (
+    tester,
+  ) async {
+    final platform = FakeBrowserPlatform();
+    InAppWebViewPlatform.instance = platform;
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: VidSaveHomePage(
+          library: _TestMediaLibrary(),
+          backendSettingsStore: _EmptyBackendSettingsStore(),
+        ),
+      ),
+    );
+
+    final card = find.byType(LongVideoDownloadCard);
+    await tester.ensureVisible(card);
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar)).currentIndex,
+      0,
+    );
+    expect(
+      find.text(
+        'Web sayfasındaki videoyu oynattığınızda indirme butonu otomatik aktifleşir',
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('standalone platform logos still use their images', (tester) async {
     final instagram = kDownloadPlatforms.firstWhere(
       (platform) => platform.id == 'instagram',

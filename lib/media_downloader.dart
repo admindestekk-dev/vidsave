@@ -290,6 +290,9 @@ bool isDirectMediaUrl(Uri uri) {
   ).hasMatch(uri.path);
 }
 
+bool isHlsManifestUrl(Uri uri) =>
+    uri.path.toLowerCase().endsWith('.m3u8');
+
 /// Thrown when the resolved media URL cannot be downloaded to disk.
 class MediaDownloadException implements Exception {
   const MediaDownloadException(this.message);
@@ -770,6 +773,26 @@ class MediaDownloader {
 
     final directory = await _directoryProvider();
     await directory.create(recursive: true);
+
+    if (isHlsManifestUrl(safeMedia.url)) {
+      final hlsFileName = safeMedia.fileName.replaceFirst(
+        RegExp(r'\.m3u8$', caseSensitive: false),
+        '.mp4',
+      );
+      final file = File(
+        '${directory.path}${Platform.pathSeparator}'
+        '${_uniqueFileName(directory, hlsFileName)}',
+      );
+      final downloadedFile = await LocalFFmpegService.instance.downloadHls(
+        manifestUrl: safeMedia.url,
+        outputFile: file,
+        headers: safeMedia.downloadHeaders,
+        timeout: timeout,
+        onProgress: onProgress,
+      );
+      if (publishToMediaStore) await _publishToMediaStore(downloadedFile);
+      return downloadedFile;
+    }
 
     // Case 1: Separate video and audio streams require merging (e.g. YouTube 1080p+)
     if (safeMedia.requiresMuxing) {

@@ -140,6 +140,11 @@ class AppLocalizations {
       'quick_download_title': 'Hızlı İndirme Paneli',
       'quick_download_hint': 'Bağlantı yapıştırın veya arama yazın…',
       'browser_address_hint': 'Adres veya arama',
+      'long_video_download_title': 'Uzun Video İndir',
+      'long_video_download_subtitle':
+          'Büyük boyutlu web video akışlarını kesintisiz kaydedin',
+      'long_video_browser_tip':
+          'Web sayfasındaki videoyu oynattığınızda indirme butonu otomatik aktifleşir',
       'browser_download_question': 'Bu videoyu indirmek istiyor musunuz?',
       'browser_download_yes': 'İndir',
       'browser_download_no': 'Hayır',
@@ -315,6 +320,11 @@ class AppLocalizations {
       'quick_download_title': 'Quick Download Panel',
       'quick_download_hint': 'Paste a link or enter a search…',
       'browser_address_hint': 'Address or search',
+      'long_video_download_title': 'Download Long Video',
+      'long_video_download_subtitle':
+          'Save large web video streams without interruptions',
+      'long_video_browser_tip':
+          'Play the video on the web page to activate the download button automatically',
       'browser_download_question': 'Would you like to download this video?',
       'browser_download_yes': 'Download',
       'browser_download_no': 'No',

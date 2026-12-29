@@ -40,6 +40,24 @@ void main() {
     expect(platform.controller.url!.host, 'www.google.com');
   });
 
+  testWidgets('shows the long-video playback hint when requested', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: BrowserScreen(
+          showLongVideoHint: true,
+          onDownload: (_, _) async {},
+        ),
+      ),
+    ));
+
+    expect(
+      find.text(
+        'Web sayfasındaki videoyu oynattığınızda indirme butonu otomatik aktifleşir',
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('video prompts and downloads its source with WebView headers', (
     tester,
   ) async {

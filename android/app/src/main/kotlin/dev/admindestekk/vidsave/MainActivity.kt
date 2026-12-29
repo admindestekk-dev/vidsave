@@ -16,6 +16,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
 
 class MainActivity : AudioServiceActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,6 +29,7 @@ class MainActivity : AudioServiceActivity() {
         private const val RINGTONE_CHANNEL = "vidsave/ringtone"
         private const val STATUS_SAVER_CHANNEL = "vidsave/status_saver"
         private const val OVERLAY_CHANNEL = "vidsave/external_app_download_overlay"
+        private const val LONG_VIDEO_CHANNEL = "vidsave/long_video_download"
         private const val WRITE_STORAGE_REQUEST = 4207
         private const val RINGTONE_STORAGE_REQUEST = 4208
         private const val RINGTONE_SETTINGS_REQUEST = 4209
@@ -88,6 +90,51 @@ class MainActivity : AudioServiceActivity() {
             }
 
             PublicMediaExporter.export(applicationContext, sourcePath, fileName, result)
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            LONG_VIDEO_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            if (call.method != "startDownload") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+
+            val url = call.argument<String>("url")?.trim()
+            if (url.isNullOrEmpty()) {
+                result.error("invalid_url", "Video bağlantısı eksik.", null)
+                return@setMethodCallHandler
+            }
+
+            val headers = call.argument<Map<*, *>>("headers").orEmpty()
+            val serializedHeaders = JSONObject().apply {
+                headers.forEach { (key, value) ->
+                    if (key is String && value != null) put(key, value.toString())
+                }
+            }.toString()
+            val serviceIntent = Intent(
+                this,
+                ExternalShareDownloadService::class.java,
+            ).apply {
+                putExtra(ExternalShareDownloadService.EXTRA_SHARED_URL, url)
+                putExtra(ExternalShareDownloadService.EXTRA_MEDIA_TYPE, "video")
+                putExtra(
+                    ExternalShareDownloadService.EXTRA_DOWNLOAD_HEADERS,
+                    serializedHeaders,
+                )
+                putExtra(ExternalShareDownloadService.EXTRA_DEVICE_ONLY, true)
+            }
+            try {
+                startForegroundService(serviceIntent)
+                result.success(null)
+            } catch (error: Exception) {
+                result.error(
+                    "service_start_failed",
+                    error.localizedMessage ?: "Ön plan indirme servisi başlatılamadı.",
+                    null,
+                )
+            }
         }
 
         MethodChannel(
