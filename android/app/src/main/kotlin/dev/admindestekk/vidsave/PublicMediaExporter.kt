@@ -67,9 +67,19 @@ object PublicMediaExporter {
                 require(!sourcePath.isNullOrBlank()) { "Dosya yolu eksik." }
                 val source = File(sourcePath)
                 require(source.isFile) { "İndirilen medya dosyası bulunamadı." }
-                val name = requestedName?.substringAfterLast('/')?.substringAfterLast('\\')
+
+                // URL parametrelerini (? ve #) temizle, dosya adını ayıkla
+                val rawRequested = requestedName?.substringBefore('?')?.substringBefore('#')?.trim()
+                var name = rawRequested?.substringAfterLast('/')?.substringAfterLast('\\')
                     ?.takeIf { it.isNotBlank() } ?: source.name
-                val mimeType = if (isMp4(name)) "video/mp4" else mimeTypeFor(name)
+
+                // Dosya adında uzantı yoksa kaynak dosyadan veya türetilen formattan tamamla
+                if (!name.contains('.')) {
+                    val sourceExt = source.name.substringAfterLast('.', "").takeIf { it.isNotBlank() }
+                    name = if (sourceExt != null) "$name.$sourceExt" else "$name.mp4"
+                }
+
+                val mimeType = mimeTypeFor(name)
                 val location = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     exportWithMediaStore(appContext, source, name, mimeType)
                 } else {
@@ -243,21 +253,38 @@ object PublicMediaExporter {
         }
     }
 
+    private fun isVideo(name: String, mimeType: String): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return ext in listOf("mp4", "mkv", "mov", "webm", "avi", "3gp", "flv", "m4v", "ts") ||
+                mimeType.startsWith("video/")
+    }
+
+    private fun isMusicAudio(name: String, mimeType: String): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return ext in listOf("mp3", "m4a", "aac", "ogg", "wav", "flac", "opus", "weba", "wma") ||
+                mimeType.startsWith("audio/")
+    }
+
+    private fun isImage(name: String, mimeType: String): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return ext in listOf("jpg", "jpeg", "png", "webp", "gif", "bmp") ||
+                mimeType.startsWith("image/")
+    }
+
     private fun directoryFor(name: String, mimeType: String): String = when {
-        isMp4(name) -> "${Environment.DIRECTORY_MOVIES}/VidSave"
-        isMusicAudio(name) -> "${Environment.DIRECTORY_MUSIC}/VidSave"
-        mimeType.startsWith("video/") -> "${Environment.DIRECTORY_DOWNLOADS}/VidSave/Video"
-        mimeType.startsWith("audio/") -> "${Environment.DIRECTORY_DOWNLOADS}/VidSave/Mp3"
-        mimeType.startsWith("image/") -> "${Environment.DIRECTORY_DOWNLOADS}/VidSave/Photo"
-        else -> "${Environment.DIRECTORY_DOWNLOADS}/VidSave"
+        isVideo(name, mimeType) -> "${Environment.DIRECTORY_MOVIES}/VidSave"
+        isMusicAudio(name, mimeType) -> "${Environment.DIRECTORY_MUSIC}/VidSave"
+        isImage(name, mimeType) -> "${Environment.DIRECTORY_PICTURES}/VidSave"
+        else -> "${Environment.DIRECTORY_MOVIES}/VidSave"
     }
 
     private fun exportWithMediaStore(context: Context, source: File, name: String, mimeType: String): String {
         val resolver = context.contentResolver
         val collection = when {
-            isMp4(name) -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            isMusicAudio(name) -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-            else -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            isVideo(name, mimeType) -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            isMusicAudio(name, mimeType) -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            isImage(name, mimeType) -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            else -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         }
         val relativePath = "${directoryFor(name, mimeType)}/"
         val values = ContentValues().apply {
@@ -454,6 +481,6 @@ object PublicMediaExporter {
             "png" -> "image/png"
             "webp" -> "image/webp"
             "gif" -> "image/gif"
-            else -> "application/octet-stream"
+            else -> "video/mp4"
         }
 }

@@ -10,6 +10,7 @@ import 'admob_service.dart';
 import 'app_localizations.dart';
 import 'download_item_model.dart';
 import 'lyrics_bottom_sheet.dart';
+import 'media_downloader.dart';
 import 'music_player.dart';
 import 'premium_player_screen.dart';
 import 'screens/private_vault_screen.dart';
@@ -630,6 +631,45 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 ),
                 tooltip: AppLocalizations.of(context).text('btn_play'),
                 onPressed: () => _openFile(context, item),
+              ),
+              IconButton(
+                icon: const Icon(
+                  Icons.photo_library_outlined,
+                  color: Color(0xFF20B8C5),
+                ),
+                tooltip: 'Telefon Galerisine Aktar',
+                onPressed: () async {
+                  final source = File(item.filePath);
+                  if (!source.existsSync()) {
+                    ScaffoldMessenger.of(cardContext).showSnackBar(
+                      const SnackBar(
+                        content: Text('Dosya diskte bulunamadı.'),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                    return;
+                  }
+                  String? exportError;
+                  final ok = await exportToPublicGallery(
+                    source,
+                    customFileName: item.name,
+                    onError: (err) => exportError = err,
+                  );
+                  if (cardContext.mounted) {
+                    ScaffoldMessenger.of(cardContext).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          ok
+                              ? (item.isAudio
+                                  ? 'Dosya müzik arşivine aktarıldı (Music/VidSave)'
+                                  : 'Dosya telefon galerisine aktarıldı (Movies/VidSave)')
+                              : 'Galeriye aktarılamadı: ${exportError ?? 'Hata'}',
+                        ),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  }
+                },
               ),
               IconButton(
                 icon: const Icon(

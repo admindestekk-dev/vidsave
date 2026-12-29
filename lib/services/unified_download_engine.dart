@@ -151,6 +151,7 @@ class UnifiedDownloadEngine {
     bool usePriorityCredits = true,
     String? deduplicationKey,
     String? deduplicationToken,
+    void Function(String errorMessage)? onGalleryExportError,
   }) async {
     final extractedUrl = ClipboardAutoDownloadService.extractUrl(rawUrl);
     final urlToDownload = (extractedUrl != null && extractedUrl.isNotEmpty)
@@ -446,15 +447,28 @@ class UnifiedDownloadEngine {
 
           DownloadManager.instance.completeTask(taskId);
 
-          // Keep a public copy available to other apps as well as the library.
-          await MediaDownloader.publishToMediaStore(downloadedFile);
+          // Ortak galeriye (Movies/VidSave veya Music/VidSave) aktarım akışı
+          String? exportError;
+          final exported = await MediaDownloader.exportToPublicGallery(
+            downloadedFile,
+            customFileName: finalFileName,
+            onError: (err) {
+              exportError = err;
+              onGalleryExportError?.call(err);
+            },
+          );
+          if (!exported) {
+            debugPrint(
+              'UnifiedDownloadEngine (Stage 1): Galeriye aktarım uyarısı: $exportError',
+            );
+          }
 
           // İndirme bitince sesli onay bildirimi fırlat
           if (showSystemNotifications) {
             await notifService.showCompleted(
               id: notificationId,
               title: activeTitle,
-              fileName: finalFileName,
+              fileName: exported ? finalFileName : '$finalFileName (İndirilenler Listesinde)',
             );
           }
 
@@ -697,8 +711,6 @@ class UnifiedDownloadEngine {
         }
       }
 
-      await MediaDownloader.publishToMediaStore(targetDownloadedFile);
-
       final finalFileName = targetDownloadedFile.path
           .split(RegExp(r'[\\/]'))
           .last;
@@ -723,11 +735,27 @@ class UnifiedDownloadEngine {
 
       DownloadManager.instance.completeTask(taskId);
 
+      // Ortak galeriye (Movies/VidSave veya Music/VidSave) aktarım akışı
+      String? exportError;
+      final exported = await MediaDownloader.exportToPublicGallery(
+        targetDownloadedFile,
+        customFileName: finalFileName,
+        onError: (err) {
+          exportError = err;
+          onGalleryExportError?.call(err);
+        },
+      );
+      if (!exported) {
+        debugPrint(
+          'UnifiedDownloadEngine (Stage 2): Galeriye aktarım uyarısı: $exportError',
+        );
+      }
+
       if (showSystemNotifications) {
         await notifService.showCompleted(
           id: notificationId,
           title: displayTitle,
-          fileName: finalFileName,
+          fileName: exported ? finalFileName : '$finalFileName (İndirilenler Listesinde)',
         );
       }
 

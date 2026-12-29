@@ -290,11 +290,15 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
       isLoading: true,
     );
 
+    String? galleryExportError;
     try {
       final downloadedFile = await UnifiedDownloadEngine.instance.download(
         rawUrl: rawUrl,
         type: type,
         preferredTitle: _videoTitle,
+        onGalleryExportError: (err) {
+          galleryExportError = err;
+        },
         onProgress: (received, total, progress, speed, status) {
           if (!mounted) return;
           setState(() {
@@ -316,23 +320,44 @@ class _QuickDownloadWindowState extends State<QuickDownloadWindow> {
 
       if (!mounted) return;
 
-      showMicroToast(
-        context,
-        message: '${context.tr('quick_download_success')}$targetFileName',
-        isSuccess: true,
-        action: SnackBarAction(
-          label: 'GÖRÜNTÜLE',
-          textColor: Colors.white,
-          onPressed: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => const DownloadsScreen(),
-              ),
-            );
-          },
-        ),
-      );
+      if (galleryExportError != null) {
+        showMicroToast(
+          context,
+          message: 'İndirildi ancak galeriye aktarılamadı: $galleryExportError',
+          icon: Icons.warning_amber_rounded,
+          duration: const Duration(seconds: 4),
+          action: SnackBarAction(
+            label: 'İNDİRİLENLER',
+            textColor: Colors.white,
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => const DownloadsScreen(),
+                ),
+              );
+            },
+          ),
+        );
+      } else {
+        showMicroToast(
+          context,
+          message: '${context.tr('quick_download_success')}$targetFileName',
+          isSuccess: true,
+          action: SnackBarAction(
+            label: 'GÖRÜNTÜLE',
+            textColor: Colors.white,
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => const DownloadsScreen(),
+                ),
+              );
+            },
+          ),
+        );
+      }
 
       // Panel durumunu temizle
       setState(() {

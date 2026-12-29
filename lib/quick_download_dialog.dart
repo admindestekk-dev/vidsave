@@ -257,6 +257,7 @@ class _QuickDownloadDialogState extends State<QuickDownloadDialog> {
 
     final isAudio = kind == DownloadKind.audio;
 
+    String? galleryExportError;
     try {
       await widget.onDownloadStarted?.call();
       final file = await UnifiedDownloadEngine.instance.download(
@@ -265,6 +266,9 @@ class _QuickDownloadDialogState extends State<QuickDownloadDialog> {
         startTime: _enableTrimming ? _currentRangeValues.start : null,
         endTime: _enableTrimming ? _currentRangeValues.end : null,
         audioEffect: _selectedEffect,
+        onGalleryExportError: (err) {
+          galleryExportError = err;
+        },
         onProgress: (received, total, progress, speed, status) {
           final pct = ((progress ?? 0) * 100).clamp(0.0, 100.0);
           widget.onDownloadProgress?.call(pct, speed);
@@ -288,11 +292,20 @@ class _QuickDownloadDialogState extends State<QuickDownloadDialog> {
         Navigator.of(context).pop();
       }
 
-      showMicroToast(
-        context,
-        message: 'Başarıyla indirildi: $fileName',
-        isSuccess: true,
-      );
+      if (galleryExportError != null) {
+        showMicroToast(
+          context,
+          message: 'İndirildi ancak galeriye aktarılamadı: $galleryExportError',
+          icon: Icons.warning_amber_rounded,
+          duration: const Duration(seconds: 4),
+        );
+      } else {
+        showMicroToast(
+          context,
+          message: 'Başarıyla indirildi ve galeriye aktarıldı: $fileName',
+          isSuccess: true,
+        );
+      }
     } catch (e, stack) {
       debugPrint('QuickDownloadDialog download error: $e\n$stack');
       widget.onDownloadFailed?.call(e.toString());

@@ -591,6 +591,7 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
         );
       }
 
+      String? galleryExportError;
       final file = await UnifiedDownloadEngine.instance.download(
         rawUrl: selectedUrl,
         type: kind == DownloadKind.audio
@@ -599,6 +600,9 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
         downloadHeaders: downloadHeaders,
         minimumDownloadBytes: downloadHeaders.isNotEmpty ? 10 * 1024 : null,
         invalidMediaMessage: invalidMediaMessage,
+        onGalleryExportError: (err) {
+          galleryExportError = err;
+        },
         onProgress: returnToSourceApp && Platform.isAndroid
             ? (received, total, progress, speed, status) {
                 final percent = ((progress ?? 0) * 100).floor().clamp(0, 100);
@@ -627,25 +631,48 @@ class _VidSaveHomePageState extends State<VidSaveHomePage>
       if (!mounted) return;
       final isAudio = kind == DownloadKind.audio;
       final fileName = file.path.split(Platform.pathSeparator).last;
-      showMicroToast(
-        context,
-        message: 'Başarıyla indirildi: $fileName',
-        isSuccess: true,
-        action: SnackBarAction(
-          label: 'GÖRÜNTÜLE',
-          textColor: Colors.white,
-          onPressed: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => DownloadsScreen(
-                  initialFilter: isAudio ? 'audio' : 'video',
+      if (galleryExportError != null) {
+        showMicroToast(
+          context,
+          message: 'İndirildi ancak galeriye aktarılamadı: $galleryExportError',
+          icon: Icons.warning_amber_rounded,
+          duration: const Duration(seconds: 4),
+          action: SnackBarAction(
+            label: 'İNDİRİLENLER',
+            textColor: Colors.white,
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => DownloadsScreen(
+                    initialFilter: isAudio ? 'audio' : 'video',
+                  ),
                 ),
-              ),
-            );
-          },
-        ),
-      );
+              );
+            },
+          ),
+        );
+      } else {
+        showMicroToast(
+          context,
+          message: 'Başarıyla indirildi ve galeriye aktarıldı: $fileName',
+          isSuccess: true,
+          action: SnackBarAction(
+            label: 'GÖRÜNTÜLE',
+            textColor: Colors.white,
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => DownloadsScreen(
+                    initialFilter: isAudio ? 'audio' : 'video',
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      }
     } catch (error) {
       final friendlyMsg = DownloadExceptionHandler.getFriendlyMessage(error, null);
       finishOverlayDownload(success: false, message: friendlyMsg);
@@ -1003,11 +1030,15 @@ class _DownloadPageState extends State<_DownloadPage> {
     final notifTitle =
         '${platform.localizedLabel(context)} ${l10n.text('nav_download')}';
 
+    String? galleryExportError;
     try {
       final file = await UnifiedDownloadEngine.instance.download(
         rawUrl: source.toString(),
         type: platform.isAudio ? 'mp3' : 'video',
         preferredTitle: notifTitle,
+        onGalleryExportError: (err) {
+          galleryExportError = err;
+        },
         onProgress: (received, total, progress, speed, status) {
           if (!mounted) return;
           setState(() {
@@ -1026,8 +1057,17 @@ class _DownloadPageState extends State<_DownloadPage> {
         _stateOf(platform)
           ..busy = false
           ..progress = null
-          ..status = '${l10n.text('status_downloaded')}$fileName';
+          ..status = galleryExportError != null
+              ? '$fileName (Galeriye aktarılamadı)'
+              : '${l10n.text('status_downloaded')}$fileName';
       });
+      if (galleryExportError != null) {
+        showMicroToast(
+          context,
+          message: 'İndirildi ancak galeriye aktarılamadı: $galleryExportError',
+          icon: Icons.warning_amber_rounded,
+        );
+      }
     } catch (error, stack) {
       debugPrint('Tile download error: $error\n$stack');
       final errorMsg = DownloadExceptionHandler.getFriendlyMessage(
@@ -2612,11 +2652,15 @@ class _PlatformSearchDownloadModalState
 
     final itemTitle = item.baslik.isNotEmpty ? item.baslik : 'MP3 İndirme';
 
+    String? galleryExportError;
     try {
       final file = await UnifiedDownloadEngine.instance.download(
         rawUrl: cleanUrl.isNotEmpty ? cleanUrl : item.baslik,
         type: 'mp3',
         preferredTitle: itemTitle,
+        onGalleryExportError: (err) {
+          galleryExportError = err;
+        },
         onProgress: (received, total, progress, speed, status) {
           if (!mounted) return;
           final speedText = speed.isNotEmpty ? ' ($speed)' : '';
@@ -2635,29 +2679,39 @@ class _PlatformSearchDownloadModalState
         _downloading = false;
         _downloadingUrl = null;
         _downloadProgress = null;
-        _statusMessage = 'Başarıyla indirildi: $fileName';
-        _statusIsError = false;
+        _statusMessage = galleryExportError != null
+            ? 'İndirildi (Galeriye aktarılamadı): $fileName'
+            : 'Başarıyla indirildi: $fileName';
+        _statusIsError = galleryExportError != null;
       });
 
-      showMicroToast(
-        context,
-        message: 'Başarıyla indirildi: $fileName',
-        isSuccess: true,
-        action: SnackBarAction(
-          label: 'GÖRÜNTÜLE',
-          textColor: Colors.white,
-          onPressed: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => const DownloadsScreen(
-                  initialFilter: 'audio',
+      if (galleryExportError != null) {
+        showMicroToast(
+          context,
+          message: 'İndirildi ancak galeriye aktarılamadı: $galleryExportError',
+          icon: Icons.warning_amber_rounded,
+        );
+      } else {
+        showMicroToast(
+          context,
+          message: 'Başarıyla indirildi ve galeriye aktarıldı: $fileName',
+          isSuccess: true,
+          action: SnackBarAction(
+            label: 'GÖRÜNTÜLE',
+            textColor: Colors.white,
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => const DownloadsScreen(
+                    initialFilter: 'audio',
+                  ),
                 ),
-              ),
-            );
-          },
-        ),
-      );
+              );
+            },
+          ),
+        );
+      }
     } catch (error) {
       final errorMsg = DownloadExceptionHandler.getFriendlyMessage(
         error,
@@ -2777,6 +2831,7 @@ class _PlatformSearchDownloadModalState
         ? _preview!.title.trim()
         : '${widget.platform.localizedLabel(context)} (${quality.label})';
 
+    String? galleryExportError;
     try {
       final height = quality.height > 0
           ? quality.height
@@ -2788,6 +2843,9 @@ class _PlatformSearchDownloadModalState
         height: height,
         showDownloadInterstitial: false,
         usePriorityCredits: false,
+        onGalleryExportError: (err) {
+          galleryExportError = err;
+        },
         onProgress: (received, total, progress, speed, status) {
           if (!mounted) return;
           final speedText = speed.isNotEmpty ? ' ($speed)' : '';
@@ -2807,29 +2865,39 @@ class _PlatformSearchDownloadModalState
         _downloading = false;
         _downloadingHeight = null;
         _downloadProgress = null;
-        _statusMessage = 'Başarıyla indirildi: $fileName';
-        _statusIsError = false;
+        _statusMessage = galleryExportError != null
+            ? 'İndirildi (Galeriye aktarılamadı): $fileName'
+            : 'Başarıyla indirildi: $fileName';
+        _statusIsError = galleryExportError != null;
       });
 
-      showMicroToast(
-        context,
-        message: 'Başarıyla indirildi: $fileName',
-        isSuccess: true,
-        action: SnackBarAction(
-          label: 'GÖRÜNTÜLE',
-          textColor: Colors.white,
-          onPressed: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute<void>(
-                builder: (_) => DownloadsScreen(
-                  initialFilter: widget.platform.isAudio ? 'audio' : 'video',
+      if (galleryExportError != null) {
+        showMicroToast(
+          context,
+          message: 'İndirildi ancak galeriye aktarılamadı: $galleryExportError',
+          icon: Icons.warning_amber_rounded,
+        );
+      } else {
+        showMicroToast(
+          context,
+          message: 'Başarıyla indirildi ve galeriye aktarıldı: $fileName',
+          isSuccess: true,
+          action: SnackBarAction(
+            label: 'GÖRÜNTÜLE',
+            textColor: Colors.white,
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => DownloadsScreen(
+                    initialFilter: kind == DownloadKind.audio ? 'audio' : 'video',
+                  ),
                 ),
-              ),
-            );
-          },
-        ),
-      );
+              );
+            },
+          ),
+        );
+      }
     } catch (error) {
       final errorMsg = DownloadExceptionHandler.getFriendlyMessage(
         error,

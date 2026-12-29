@@ -1464,81 +1464,145 @@ class MediaDownloader {
     return file;
   }
 
+  /// Ortak galeriye / telefon medyasına aktarma akışı (Movies/VidSave, Music/VidSave, Pictures/VidSave).
+  ///
+  /// Tüm indirme platformları (Instagram, tarayıcı, ana ekran URL indirme, arka plan vb.)
+  /// indirme tamamlandığında bu ortak metot üzerinden geçerek telefonun galerisine aktarılır.
+  /// Bir hata oluşursa sessizce yutmaz; detaylı hata logu yazdırır ve [onError] veya [onFeedback]
+  /// üzerinden kullanıcıya anlamlı geri bildirim sunar.
+  static Future<bool> exportToPublicGallery(
+    File file, {
+    String? customFileName,
+    void Function(String errorMessage)? onError,
+    void Function(String message)? onFeedback,
+  }) async {
+    try {
+      if (!await file.exists()) {
+        final errorMsg = 'Dışa aktarılacak dosya diskte bulunamadı: ${file.path}';
+        debugPrint('MediaDownloader.exportToPublicGallery HATA: $errorMsg');
+        onError?.call(errorMsg);
+        onFeedback?.call(errorMsg);
+        return false;
+      }
+
+      final fileLength = await file.length();
+      if (fileLength == 0) {
+        final errorMsg = 'Dışa aktarılacak medya dosyası 0 bayt (boş): ${file.path}';
+        debugPrint('MediaDownloader.exportToPublicGallery HATA: $errorMsg');
+        onError?.call(errorMsg);
+        onFeedback?.call(errorMsg);
+        return false;
+      }
+
+      // Dosya adını güvenli biçimde al ve URL parametrelerinden/özel karakterlerden arındır
+      final rawName = customFileName ?? file.path.split(RegExp(r'[\\/]')).last;
+      var cleanName = rawName.split('?').first.split('#').first.trim();
+      cleanName = cleanName.replaceAll(RegExp(r'[\\/:*?"<>|\r\n\t]+'), '_').trim();
+      if (cleanName.isEmpty) cleanName = 'vidsave_media.mp4';
+
+      if (Platform.isAndroid) {
+        final savedUri = await _publicDownloadsChannel.invokeMethod<String>(
+          'saveToDownloads',
+          {'sourcePath': file.path, 'fileName': cleanName},
+        );
+        if (savedUri == null || savedUri.isEmpty) {
+          throw StateError('Android MediaStore (PublicMediaExporter) kayıt adresi döndürmedi.');
+        }
+        debugPrint('MediaDownloader.exportToPublicGallery: Dosya galeriye kaydedildi -> $savedUri');
+        onFeedback?.call('Dosya başarıyla telefon galerisine (Movies/VidSave) aktarıldı.');
+        return true;
+      }
+
+      if (Platform.isIOS) {
+        final name = cleanName;
+        final extension = name.contains('.')
+            ? name.split('.').last.toLowerCase()
+            : '';
+        if (_videoExtensions.contains(extension)) {
+          await PhotoManager.editor.saveVideo(file, title: name);
+        } else if (_imageExtensions.contains(extension)) {
+          await PhotoManager.editor.saveImage(
+            await file.readAsBytes(),
+            filename: name,
+            title: name,
+          );
+        }
+        await PhotoManager.clearFileCache();
+        debugPrint('MediaDownloader.exportToPublicGallery: iOS galerisine aktarıldı: $name');
+        onFeedback?.call('Dosya başarıyla iOS fotoğraf arşivine aktarıldı.');
+        return true;
+      }
+
+      debugPrint(
+        'MediaDownloader.exportToPublicGallery: Platform ${Platform.operatingSystem} '
+        'özel galeri aktarımı gerektirmiyor; dosya yerel dizinde korundu: ${file.path}',
+      );
+      return true;
+    } on PlatformException catch (error, stack) {
+      final msg = 'Galeriye aktarma başarısız (${error.code}): ${error.message ?? 'Bilinmeyen sistem hatası'}';
+      debugPrint('MediaDownloader.exportToPublicGallery PlatformException: $msg\n$stack');
+      onError?.call(msg);
+      onFeedback?.call(msg);
+      return false;
+    } on MissingPluginException catch (error, stack) {
+      final msg = 'Galeri dışa aktarma eklentisi (PublicMediaExporter) bulunamadı: $error';
+      debugPrint('MediaDownloader.exportToPublicGallery MissingPluginException: $msg\n$stack');
+      onError?.call(msg);
+      onFeedback?.call(msg);
+      return false;
+    } on FileSystemException catch (error, stack) {
+      final msg = 'Medya dosyası diskten okunamadı: ${error.message}';
+      debugPrint('MediaDownloader.exportToPublicGallery FileSystemException: $msg\n$stack');
+      onError?.call(msg);
+      onFeedback?.call(msg);
+      return false;
+    } on StateError catch (error, stack) {
+      final msg = 'Medya deposu geçersiz durum döndürdü: ${error.message}';
+      debugPrint('MediaDownloader.exportToPublicGallery StateError: $msg\n$stack');
+      onError?.call(msg);
+      onFeedback?.call(msg);
+      return false;
+    } catch (error, stack) {
+      final msg = 'Galeriye dışa aktarılırken beklenmeyen hata: $error';
+      debugPrint('MediaDownloader.exportToPublicGallery HATA: $msg\n$stack');
+      onError?.call(msg);
+      onFeedback?.call(msg);
+      return false;
+    }
+  }
+
   /// Publishes a copy of the finished download to shared media storage.
   ///
   /// Publishing is best-effort: the original downloaded file remains available
   /// in the app even if the device does not allow exporting it.
-  static Future<void> publishToMediaStore(File file) async {
-    if (Platform.isAndroid) {
-      final exported = await exportToPublicDownloads(file);
-      if (!exported) {
-        debugPrint(
-          'MediaDownloader: Dosya telefonun ortak depolamasına aktarılamadı: ${file.path}',
-        );
-      }
-      return;
-    }
-
-    if (!Platform.isIOS) return;
-    try {
-      final name = file.uri.pathSegments.last;
-      final extension = name.contains('.')
-          ? name.split('.').last.toLowerCase()
-          : '';
-      if (_videoExtensions.contains(extension)) {
-        await PhotoManager.editor.saveVideo(file, title: name);
-      } else if (_imageExtensions.contains(extension)) {
-        await PhotoManager.editor.saveImage(
-          await file.readAsBytes(),
-          filename: name,
-          title: name,
-        );
-      }
-      // Invalidate PhotoManager's internal cache so newly created files appear.
-      await PhotoManager.clearFileCache();
-    } catch (error) {
-      debugPrint('MediaDownloader: Medya galerisine aktarılamadı: $error');
+  static Future<void> publishToMediaStore(
+    File file, {
+    String? customFileName,
+    void Function(String errorMessage)? onError,
+  }) async {
+    final success = await exportToPublicGallery(
+      file,
+      customFileName: customFileName,
+      onError: onError,
+    );
+    if (!success) {
+      debugPrint(
+        'MediaDownloader: Dosya telefonun ortak depolamasına/galerisine aktarılamadı: ${file.path}',
+      );
     }
   }
 
   /// Publishes MP4 to Movies and MP3/M4A/AAC/OGG to Music on Android.
-  static Future<bool> exportToPublicDownloads(File file) async {
-    if (!Platform.isAndroid) return false;
-    try {
-      if (!await file.exists()) {
-        throw FileSystemException('İndirilen dosya bulunamadı.', file.path);
-      }
-      final fileName = file.uri.pathSegments.last;
-      final savedUri = await _publicDownloadsChannel.invokeMethod<String>(
-        'saveToDownloads',
-        {'sourcePath': file.path, 'fileName': fileName},
+  static Future<bool> exportToPublicDownloads(
+    File file, {
+    String? customFileName,
+    void Function(String errorMessage)? onError,
+  }) =>
+      exportToPublicGallery(
+        file,
+        customFileName: customFileName,
+        onError: onError,
       );
-      if (savedUri == null || savedUri.isEmpty) {
-        throw StateError('Android medya deposu kayıt konumu döndürmedi.');
-      }
-      debugPrint('MediaDownloader: Dosya telefona kaydedildi: $savedUri');
-
-      return true;
-    } on PlatformException catch (error) {
-      debugPrint(
-        'MediaDownloader: Ortak depolamaya kaydetme başarısız: '
-        '${error.message ?? error.code}',
-      );
-      return false;
-    } on MissingPluginException catch (error) {
-      debugPrint('MediaDownloader: Android kayıt servisi bulunamadı: $error');
-      return false;
-    } on FileSystemException catch (error) {
-      debugPrint('MediaDownloader: Dışa aktarılacak dosya okunamadı: $error');
-      return false;
-    } on StateError catch (error) {
-      debugPrint('MediaDownloader: Telefon depolama sonucu geçersiz: $error');
-      return false;
-    } catch (error) {
-      debugPrint('MediaDownloader: Dışa aktarma beklenmeyen hata: $error');
-      return false;
-    }
-  }
 
   Future<void> _publishToMediaStore(File file) => publishToMediaStore(file);
 
@@ -1639,3 +1703,19 @@ int? downloadPercent(int receivedBytes, int? totalBytes) {
   final ratio = receivedBytes / totalBytes;
   return (math.min(1.0, math.max(0.0, ratio)) * 100).round();
 }
+
+/// Tüm indirme kaynaklarının (ana ekran, Instagram, tarayıcı vb.) ortak kullandığı
+/// galeriye (Movies/VidSave veya Music/VidSave) dışa aktarma fonksiyonu.
+Future<bool> exportToPublicGallery(
+  File file, {
+  String? customFileName,
+  void Function(String errorMessage)? onError,
+  void Function(String message)? onFeedback,
+}) =>
+    MediaDownloader.exportToPublicGallery(
+      file,
+      customFileName: customFileName,
+      onError: onError,
+      onFeedback: onFeedback,
+    );
+
