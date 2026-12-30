@@ -144,10 +144,11 @@ class AppLocalizations {
       'long_video_download_subtitle':
           'Büyük boyutlu web video akışlarını kesintisiz kaydedin',
       'long_video_browser_tip':
-          'Web sayfasındaki videoyu oynattığınızda indirme butonu otomatik aktifleşir',
+          'Web sayfasında video oynatıldığında medya bağlantısı yakalanır ve indirme düğmesi etkinleşir',
       'browser_download_question': 'Bu videoyu indirmek istiyor musunuz?',
       'browser_download_yes': 'İndir',
       'browser_download_no': 'Hayır',
+      'browser_video_ready': 'Video algılandı, indirmeye hazır',
       'browser_load_error': 'Sayfa yüklenemedi',
       'browser_media_protected_unsupported':
           'Bu medya kaynağı korumalı veya desteklenmiyor',
@@ -324,10 +325,11 @@ class AppLocalizations {
       'long_video_download_subtitle':
           'Save large web video streams without interruptions',
       'long_video_browser_tip':
-          'Play the video on the web page to activate the download button automatically',
+          'Play a video on the web page to detect its media link and activate the download button',
       'browser_download_question': 'Would you like to download this video?',
       'browser_download_yes': 'Download',
       'browser_download_no': 'No',
+      'browser_video_ready': 'Video detected, ready to download',
       'browser_load_error': 'Could not load the page',
       'browser_media_protected_unsupported':
           'This media source is protected or unsupported',

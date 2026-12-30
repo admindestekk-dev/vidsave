@@ -169,7 +169,10 @@ class UnifiedDownloadEngine {
         type.toLowerCase() == 'picture' ||
         type.toLowerCase() == 'foto';
     final normalizedType = isAudio ? 'mp3' : (isPhoto ? 'photo' : 'video');
-    final isSegmentedManifestUrl = targetUrl.toLowerCase().contains('.m3u8');
+    final targetUri = Uri.tryParse(targetUrl);
+    final isSegmentedManifestUrl =
+        targetUri != null &&
+        (isHlsManifestUrl(targetUri) || isDashManifestUrl(targetUri));
     final requestLease = await DownloadRequestDeduplicator.instance.tryStart(
       targetUrl,
       normalizedType,
@@ -217,7 +220,6 @@ class UnifiedDownloadEngine {
           fallbackResolver != null &&
           fallbackResolver is! BackendMediaResolver &&
           fallbackResolver is! ClientMediaResolver;
-      final targetUri = Uri.tryParse(targetUrl);
       final isInstagram = targetUri != null && isInstagramUrl(targetUri);
       final hasSelectedQuality =
           !isPhoto && effectiveHeight != null && effectiveHeight > 0;
@@ -491,7 +493,7 @@ class UnifiedDownloadEngine {
 
       if (!deviceOnly && isSegmentedManifestUrl && !hasSelectedQuality) {
         throw const ApiException(
-          'Backend .m3u8 akışını indirilebilir videoya dönüştüremedi.',
+          'Backend HLS/DASH akışını indirilebilir videoya dönüştüremedi.',
         );
       }
 
@@ -503,7 +505,9 @@ class UnifiedDownloadEngine {
           : (isPhoto ? DownloadKind.photo : DownloadKind.video);
       final effectiveUri = Uri.tryParse(targetUrl) ?? Uri.parse(rawUrl);
       final isDirectLocalMedia =
-          isDirectMediaUrl(effectiveUri) || isHlsManifestUrl(effectiveUri);
+          isDirectMediaUrl(effectiveUri) ||
+          isHlsManifestUrl(effectiveUri) ||
+          isDashManifestUrl(effectiveUri);
       if (deviceOnly && !isDirectLocalMedia) {
         throw const MediaResolverException(
           'Oynatıcıdan doğrudan medya akışı algılanamadı. Videoyu oynatıp tekrar deneyin.',
@@ -528,13 +532,19 @@ class UnifiedDownloadEngine {
       final resolvedMedia = deviceOnly
           ? ResolvedMedia(
               url: effectiveUri,
-              fileName: isHlsManifestUrl(effectiveUri)
+              fileName:
+                  (isHlsManifestUrl(effectiveUri) ||
+                      isDashManifestUrl(effectiveUri))
                   ? directFileName.replaceFirst(
-                      RegExp(r'\.m3u8$', caseSensitive: false),
+                      RegExp(r'\.(m3u8|mpd)$', caseSensitive: false),
                       '.mp4',
                     )
                   : directFileName,
-              mimeType: isHlsManifestUrl(effectiveUri) ? 'video/mp4' : null,
+              mimeType:
+                  (isHlsManifestUrl(effectiveUri) ||
+                      isDashManifestUrl(effectiveUri))
+                  ? 'video/mp4'
+                  : null,
               downloadHeaders: downloadHeaders,
             )
           : await resolver.resolve(

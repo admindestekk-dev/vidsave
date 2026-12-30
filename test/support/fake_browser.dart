@@ -41,6 +41,13 @@ class FakeBrowserView extends PlatformInAppWebViewWidget {
     params.onLoadStop?.call(wrapped, controller.url);
   }
 
+  void loadResource(String url) {
+    params.onLoadResource?.call(
+      controllerFromPlatform(controller),
+      LoadedResource(url: WebUri(url)),
+    );
+  }
+
   @override
   T controllerFromPlatform<T>(PlatformInAppWebViewController controller) =>
       params.controllerFromPlatform!(controller) as T;
@@ -58,6 +65,7 @@ class FakeBrowserController extends PlatformInAppWebViewController {
   WebUri? url;
   String? script;
   JavaScriptHandlerCallback? onVideoPlay;
+  JavaScriptHandlerCallback? onVideoDetected;
   bool canGoBackValue = false;
   int goBackCalls = 0;
 
@@ -100,6 +108,7 @@ class FakeBrowserController extends PlatformInAppWebViewController {
     required JavaScriptHandlerCallback callback,
   }) {
     if (handlerName == 'videoPlay') onVideoPlay = callback;
+    if (handlerName == 'onVideoDetected') onVideoDetected = callback;
   }
 
   @override

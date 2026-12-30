@@ -29,8 +29,8 @@ class LocalFFmpegService {
       (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) &&
       !isTestEnvironment;
 
-  /// Downloads an HLS playlist and muxes its segments directly into an MP4.
-  Future<File> downloadHls({
+  /// Downloads a segmented manifest and muxes its streams directly into MP4.
+  Future<File> downloadManifest({
     required Uri manifestUrl,
     required File outputFile,
     Map<String, String> headers = const {},

@@ -293,6 +293,8 @@ bool isDirectMediaUrl(Uri uri) {
 bool isHlsManifestUrl(Uri uri) =>
     uri.path.toLowerCase().endsWith('.m3u8');
 
+bool isDashManifestUrl(Uri uri) => uri.path.toLowerCase().endsWith('.mpd');
+
 /// Thrown when the resolved media URL cannot be downloaded to disk.
 class MediaDownloadException implements Exception {
   const MediaDownloadException(this.message);
@@ -774,16 +776,16 @@ class MediaDownloader {
     final directory = await _directoryProvider();
     await directory.create(recursive: true);
 
-    if (isHlsManifestUrl(safeMedia.url)) {
-      final hlsFileName = safeMedia.fileName.replaceFirst(
-        RegExp(r'\.m3u8$', caseSensitive: false),
+    if (isHlsManifestUrl(safeMedia.url) || isDashManifestUrl(safeMedia.url)) {
+      final manifestFileName = safeMedia.fileName.replaceFirst(
+        RegExp(r'\.(m3u8|mpd)$', caseSensitive: false),
         '.mp4',
       );
       final file = File(
         '${directory.path}${Platform.pathSeparator}'
-        '${_uniqueFileName(directory, hlsFileName)}',
+        '${_uniqueFileName(directory, manifestFileName)}',
       );
-      final downloadedFile = await LocalFFmpegService.instance.downloadHls(
+      final downloadedFile = await LocalFFmpegService.instance.downloadManifest(
         manifestUrl: safeMedia.url,
         outputFile: file,
         headers: safeMedia.downloadHeaders,

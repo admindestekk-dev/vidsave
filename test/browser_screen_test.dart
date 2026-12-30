@@ -52,13 +52,13 @@ void main() {
 
     expect(
       find.text(
-        'Web sayfasındaki videoyu oynattığınızda indirme butonu otomatik aktifleşir',
+        'Web sayfasında video oynatıldığında medya bağlantısı yakalanır ve indirme düğmesi etkinleşir',
       ),
       findsOneWidget,
     );
   });
 
-  testWidgets('video prompts and downloads its source with WebView headers', (
+  testWidgets('detects and downloads media with WebView headers', (
     tester,
   ) async {
     String? downloaded;
@@ -72,18 +72,20 @@ void main() {
     await tester.pump();
     platform.view.open('https://example.com/page');
     await tester.pump();
+    expect(platform.controller.script, contains('window.fetch'));
+    expect(
+      platform.controller.script,
+      contains('XMLHttpRequest.prototype.open'),
+    );
     expect(platform.controller.script, contains('MutationObserver'));
-    platform.controller.onVideoPlay!([
-      {
-        'mediaUrl': 'https://cdn.example/video.mp4',
-        'pageUrl': 'https://example.com/page',
-      },
+    platform.controller.onVideoDetected!([
+      'https://cdn.example/video.m3u8?token=webview',
     ]);
     await tester.pumpAndSettle();
-    expect(find.text('Bu videoyu indirmek istiyor musunuz?'), findsOneWidget);
+    expect(find.text('Video algılandı, indirmeye hazır'), findsOneWidget);
     await tester.tap(find.text('İndir'));
     await tester.pumpAndSettle();
-    expect(downloaded, 'https://cdn.example/video.mp4');
+    expect(downloaded, 'https://cdn.example/video.m3u8?token=webview');
     expect(downloadHeaders, {
       'Referer': 'https://example.com/page',
       'User-Agent': 'FakeBrowser/1.0',
@@ -91,7 +93,25 @@ void main() {
     });
   });
 
-  testWidgets('YouTube and stale page events cannot open a prompt', (tester) async {
+  testWidgets('detects media from native resource loads and ignores TS chunks', (
+    tester,
+  ) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: BrowserScreen(onDownload: (_, _) async {})),
+    ));
+    await tester.pump();
+    platform.view.open('https://example.com/page');
+    platform.view.loadResource('https://cdn.example/segment.ts?token=webview');
+    await tester.pump();
+    expect(find.text('İndir'), findsNothing);
+
+    platform.view.loadResource('https://cdn.example/movie.mp4?token=webview');
+    await tester.pump();
+    expect(find.text('Video algılandı, indirmeye hazır'), findsOneWidget);
+    expect(find.text('İndir'), findsOneWidget);
+  });
+
+  testWidgets('non-media page URLs do not activate the download button', (tester) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: BrowserScreen(onDownload: (_, _) async {})),
     ));
@@ -104,15 +124,15 @@ void main() {
       platform.view.open(url);
       platform.controller.onVideoPlay!([url]);
       await tester.pumpAndSettle();
-      expect(find.text('Bu videoyu indirmek istiyor musunuz?'), findsNothing);
+      expect(find.text('İndir'), findsNothing);
     }
     platform.view.open('https://example.com/new');
     platform.controller.onVideoPlay!(['https://example.com/old']);
     await tester.pumpAndSettle();
-    expect(find.text('Bu videoyu indirmek istiyor musunuz?'), findsNothing);
+    expect(find.text('İndir'), findsNothing);
   });
 
-  testWidgets('navigation dismisses a pending download prompt', (tester) async {
+  testWidgets('navigation clears a detected media download button', (tester) async {
     var downloaded = false;
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: BrowserScreen(onDownload: (_, _) async {
@@ -120,13 +140,13 @@ void main() {
       })),
     ));
     await tester.pump();
-    platform.view.open('https://example.com/video');
-    platform.controller.onVideoPlay!(['https://example.com/video']);
+    platform.view.open('https://example.com/page');
+    platform.controller.onVideoDetected!(['https://cdn.example/video.mp4']);
     await tester.pumpAndSettle();
-    expect(find.text('Bu videoyu indirmek istiyor musunuz?'), findsOneWidget);
+    expect(find.text('İndir'), findsOneWidget);
     platform.view.open('https://youtube.com/watch?v=1');
     await tester.pumpAndSettle();
-    expect(find.text('Bu videoyu indirmek istiyor musunuz?'), findsNothing);
+    expect(find.text('İndir'), findsNothing);
     expect(downloaded, isFalse);
   });
 }

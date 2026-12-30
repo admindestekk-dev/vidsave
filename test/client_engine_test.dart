@@ -61,6 +61,19 @@ void main() {
     );
   });
 
+  test('recognizes DASH manifests with query parameters', () {
+    expect(
+      isDashManifestUrl(
+        Uri.parse('https://cdn.example/video/stream.mpd?token=test'),
+      ),
+      isTrue,
+    );
+    expect(
+      isDashManifestUrl(Uri.parse('https://cdn.example/video.mp4')),
+      isFalse,
+    );
+  });
+
   group('LocalFFmpegService Tests', () {
     test('isSupported check works in test environment', () {
       expect(LocalFFmpegService.instance.isSupported, isFalse);

@@ -5,7 +5,6 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../app_localizations.dart';
 import '../browser_input.dart';
-import '../youtube_restriction.dart';
 
 class BrowserScreen extends StatefulWidget {
   const BrowserScreen({
@@ -33,36 +32,86 @@ class BrowserScreenState extends State<BrowserScreen> {
   InAppWebViewController? _controller;
   String? _currentUrl;
   Uri? _pendingUrl;
-  ModalRoute<void>? _promptRoute;
-  bool _promptShowing = false;
-  int _navigationId = 0;
+  String? _detectedMediaUrl;
+  final Set<String> _seenMediaUrls = <String>{};
+  bool _isStartingDownload = false;
 
   static const _videoListener = r'''
 (() => {
-  if (window.__vidsaveVideoObserver) return;
-  const seen = new WeakSet();
-  const watch = video => {
-    if (seen.has(video)) return;
-    seen.add(video);
-    const notify = () => {
-      window.flutter_inappwebview.callHandler('videoPlay', {
-        mediaUrl: video.currentSrc || video.src || '',
-        pageUrl: window.location.href
-      });
+  if (window.__vidsaveMediaObserver) return;
+  window.__vidsaveMediaObserver = true;
+  const reported = new Set();
+  const resolveUrl = value => {
+    try {
+      const requestUrl = typeof Request !== 'undefined' && value instanceof Request
+        ? value.url
+        : value;
+      const url = new URL(requestUrl, location.href);
+      return /^https?:$/.test(url.protocol) ? url : null;
+    } catch (_) {
+      return null;
+    }
+  };
+  const isMediaUrl = value => {
+    const url = resolveUrl(value);
+    if (!url) return false;
+    const fullUrl = url.href.toLowerCase();
+    const path = url.pathname.toLowerCase();
+    if (path.endsWith('.ts')) return false;
+    return /\.(m3u8|mp4|mpd)(?:$|[?#&])/.test(fullUrl) ||
+      /master\.json(?:$|[?#&])/.test(fullUrl) ||
+      fullUrl.includes('video/');
+  };
+  const report = value => {
+    const url = resolveUrl(value);
+    if (!url || !isMediaUrl(url.href) || reported.has(url.href)) return;
+    reported.add(url.href);
+    const bridge = window.flutter_inappwebview;
+    if (bridge) bridge.callHandler('onVideoDetected', url.href);
+  };
+  const originalFetch = window.fetch;
+  if (typeof originalFetch === 'function') {
+    window.fetch = function(input) {
+      report(input);
+      return originalFetch.apply(this, arguments);
     };
-    video.addEventListener('play', notify);
-    if (!video.paused && !video.ended) notify();
+  }
+  const originalOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function(method, url) {
+    report(url);
+    return originalOpen.apply(this, arguments);
   };
-  const scan = node => {
-    if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_NODE) return;
-    if (node.matches && node.matches('video')) watch(node);
-    node.querySelectorAll('video').forEach(watch);
+  const inspectElement = element => {
+    if (!(element instanceof Element)) return;
+    if (element.matches('video, source')) {
+      report(element.getAttribute('src'));
+      if (element instanceof HTMLVideoElement) {
+        report(element.currentSrc);
+        element.addEventListener('play', () => {
+          report(element.currentSrc || element.getAttribute('src'));
+          const bridge = window.flutter_inappwebview;
+          if (bridge) bridge.callHandler('videoPlay', element.currentSrc || element.src || '');
+        });
+      }
+    }
+    element.querySelectorAll('video, source').forEach(inspectElement);
   };
-  scan(document);
-  window.__vidsaveVideoObserver = new MutationObserver(records => {
-    records.forEach(record => record.addedNodes.forEach(scan));
+  const observer = new MutationObserver(records => {
+    records.forEach(record => {
+      if (record.type === 'attributes') {
+        inspectElement(record.target);
+      } else {
+        record.addedNodes.forEach(inspectElement);
+      }
+    });
   });
-  window.__vidsaveVideoObserver.observe(document.documentElement, {childList: true, subtree: true});
+  observer.observe(document, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['src']
+  });
+  inspectElement(document.documentElement);
 })();
 ''';
 
@@ -73,7 +122,7 @@ class BrowserScreenState extends State<BrowserScreen> {
       _load(googleSearchUri(widget.searchQuery!));
     }
     if (oldWidget.isActive && !widget.isActive) {
-      _dismissPrompt();
+      _resetDetectedMedia();
     }
   }
 
@@ -83,18 +132,15 @@ class BrowserScreenState extends State<BrowserScreen> {
     super.dispose();
   }
 
-  void _dismissPrompt() {
-    final route = _promptRoute;
-    _promptRoute = null;
-    if (route != null && route.isActive) {
-      route.navigator?.removeRoute(route);
-    }
+  void _resetDetectedMedia() {
+    _detectedMediaUrl = null;
+    _seenMediaUrls.clear();
+    _isStartingDownload = false;
   }
 
   void _load(Uri url) {
-    _navigationId++;
     _currentUrl = null;
-    _dismissPrompt();
+    _resetDetectedMedia();
     _address.text = url.toString();
     final controller = _controller;
     if (controller == null) {
@@ -106,12 +152,18 @@ class BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _loadUrl(InAppWebViewController controller, Uri url) async {
     try {
-      await controller.loadUrl(urlRequest: URLRequest(url: WebUri(url.toString())));
+      await controller.loadUrl(
+        urlRequest: URLRequest(url: WebUri(url.toString())),
+      );
     } catch (error, stack) {
       debugPrint('Browser navigation error: $error\n$stack');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context).text('browser_load_error'))),
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context).text('browser_load_error'),
+            ),
+          ),
         );
       }
     }
@@ -122,7 +174,11 @@ class BrowserScreenState extends State<BrowserScreen> {
     if (value.isEmpty) return;
     if (startsWithHttpScheme(value) && !isHttpUrl(value)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).text('quick_download_empty_url'))),
+        SnackBar(
+          content: Text(
+            AppLocalizations.of(context).text('quick_download_empty_url'),
+          ),
+        ),
       );
       return;
     }
@@ -139,19 +195,46 @@ class BrowserScreenState extends State<BrowserScreen> {
 
   void _pageChanged(String? url) {
     if (_currentUrl != url) {
-      _navigationId++;
-      _dismissPrompt();
+      _resetDetectedMedia();
       _currentUrl = url;
+      if (mounted) setState(() {});
     }
     if (url != null) _address.text = url;
   }
 
-  bool _mayOfferDownload(String url) {
-    final lower = url.toLowerCase();
-    return isHttpUrl(url) &&
-        !lower.contains('youtube.com') &&
-        !lower.contains('youtu.be') &&
-        !isYouTubeUrl(url);
+  bool _isMediaUrl(String value) {
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      return false;
+    }
+    final path = uri.path.toLowerCase();
+    if (path.endsWith('.ts')) return false;
+    return RegExp(r'\.(m3u8|mp4|mpd)(?:$|[?#&])')
+            .hasMatch(value.toLowerCase()) ||
+        RegExp(r'master\.json(?:$|[?#&])').hasMatch(value.toLowerCase()) ||
+        value.toLowerCase().contains('video/');
+  }
+
+  void _mediaDetected(String rawUrl) {
+    final url = rawUrl.trim();
+    if (!mounted || !widget.isActive || !_isMediaUrl(url)) return;
+    if (!_seenMediaUrls.add(url)) return;
+    setState(() {
+      _detectedMediaUrl ??= url;
+    });
+    if (_detectedMediaUrl == url) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context).text('browser_video_ready'),
+            ),
+          ),
+        );
+    }
   }
 
   Future<String?> _readCurrentUrl(InAppWebViewController controller) async {
@@ -161,95 +244,37 @@ class BrowserScreenState extends State<BrowserScreen> {
       debugPrint('Browser URL read error: $error\n$stack');
       if (mounted && widget.isActive) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context).text('browser_load_error'))),
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context).text('browser_load_error'),
+            ),
+          ),
         );
       }
       return null;
     }
   }
 
-  Future<void> _videoPlayed(
-    InAppWebViewController controller,
-    List<dynamic> args,
-  ) async {
-    if (!mounted || !widget.isActive || _promptShowing || args.length != 1) {
-      return;
+  Future<void> _videoPlayed(List<dynamic> args) async {
+    if (args.length == 1 && args.first is String) {
+      _mediaDetected(args.first as String);
     }
-    final event = args.first;
-    final pageUrl = event is Map
-        ? event['pageUrl']?.toString() ?? ''
-        : event is String
-        ? event
-        : '';
-    final rawMediaUrl = event is Map
-        ? event['mediaUrl']?.toString() ?? ''
-        : pageUrl;
-    final mediaUrl = isHttpUrl(rawMediaUrl) ? rawMediaUrl : pageUrl;
-    if (!_mayOfferDownload(pageUrl)) return;
-    final navigationId = _navigationId;
-    final current = await _readCurrentUrl(controller);
-    if (!mounted ||
-        !widget.isActive ||
-        _promptShowing ||
-        navigationId != _navigationId ||
-        current != pageUrl ||
-        _currentUrl != current ||
-        !_mayOfferDownload(current!)) {
-      return;
-    }
+  }
 
-    _promptShowing = true;
+  Future<void> _downloadDetectedMedia() async {
+    final controller = _controller;
+    final mediaUrl = _detectedMediaUrl;
+    if (controller == null || mediaUrl == null || _isStartingDownload) return;
+    setState(() => _isStartingDownload = true);
     try {
-      final download = await showModalBottomSheet<bool>(
-        context: context,
-        builder: (sheetContext) {
-          _promptRoute = ModalRoute.of(sheetContext);
-          final l10n = AppLocalizations.of(sheetContext);
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(l10n.text('browser_download_question'),
-                      style: Theme.of(sheetContext).textTheme.titleMedium),
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(sheetContext, false),
-                        child: Text(l10n.text('browser_download_no')),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(sheetContext, true),
-                        child: Text(l10n.text('browser_download_yes')),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
+      final pageUrl = await _readCurrentUrl(controller);
+      if (!mounted || !widget.isActive || pageUrl == null) return;
+      final headers = await _downloadHeaders(
+        controller: controller,
+        mediaUrl: mediaUrl,
+        pageUrl: pageUrl,
       );
-      _promptRoute = null;
-      if (download == true &&
-          mounted &&
-          widget.isActive &&
-          navigationId == _navigationId &&
-          await _readCurrentUrl(controller) == pageUrl &&
-          mounted &&
-          widget.isActive &&
-          navigationId == _navigationId) {
-        final headers = await _downloadHeaders(
-          controller: controller,
-          mediaUrl: mediaUrl,
-          pageUrl: pageUrl,
-        );
-        await widget.onDownload(mediaUrl, headers);
-      }
+      await widget.onDownload(mediaUrl, headers);
     } catch (error, stackTrace) {
       debugPrint('Browser video download request failed: $error\n$stackTrace');
       if (mounted && widget.isActive) {
@@ -262,8 +287,15 @@ class BrowserScreenState extends State<BrowserScreen> {
         );
       }
     } finally {
-      _promptRoute = null;
-      _promptShowing = false;
+      if (mounted) setState(() => _isStartingDownload = false);
+    }
+  }
+
+  Future<void> _injectVideoListener(InAppWebViewController controller) async {
+    try {
+      await controller.evaluateJavascript(source: _videoListener);
+    } catch (error, stack) {
+      debugPrint('Browser video listener error: $error\n$stack');
     }
   }
 
@@ -335,7 +367,8 @@ class BrowserScreenState extends State<BrowserScreen> {
               textInputAction: TextInputAction.go,
               onSubmitted: _submit,
               decoration: InputDecoration(
-                hintText: AppLocalizations.of(context).text('browser_address_hint'),
+                hintText: AppLocalizations.of(context)
+                    .text('browser_address_hint'),
                 prefixIcon: const Icon(Icons.public),
                 suffixIcon: IconButton(
                   icon: const Icon(Icons.arrow_forward),
@@ -345,6 +378,28 @@ class BrowserScreenState extends State<BrowserScreen> {
               ),
             ),
           ),
+          if (_detectedMediaUrl != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _isStartingDownload
+                      ? null
+                      : _downloadDetectedMedia,
+                  icon: _isStartingDownload
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.download_rounded),
+                  label: Text(
+                    AppLocalizations.of(context).text('browser_download_yes'),
+                  ),
+                ),
+              ),
+            ),
           Expanded(
             child: InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri(initialUrl.toString())),
@@ -352,38 +407,42 @@ class BrowserScreenState extends State<BrowserScreen> {
               onWebViewCreated: (controller) {
                 _controller = controller;
                 controller.addJavaScriptHandler(
+                  handlerName: 'onVideoDetected',
+                  callback: (args) {
+                    if (args.length == 1) _mediaDetected(args.first.toString());
+                  },
+                );
+                controller.addJavaScriptHandler(
                   handlerName: 'videoPlay',
-                  callback: (args) => _videoPlayed(controller, args),
+                  callback: _videoPlayed,
                 );
                 final pending = _pendingUrl;
                 _pendingUrl = null;
                 if (pending != null) _load(pending);
               },
               onLoadStart: (controller, url) {
-                _navigationId++;
-                _dismissPrompt();
+                _resetDetectedMedia();
                 _currentUrl = null;
+                unawaited(_injectVideoListener(controller));
                 _pageChanged(url?.toString());
               },
               onUpdateVisitedHistory: (controller, url, isReload) =>
                   _pageChanged(url?.toString()),
               onLoadStop: (controller, url) async {
                 if (url == null || url.toString() != _currentUrl) return;
-                try {
-                  await controller.evaluateJavascript(source: _videoListener);
-                } catch (error, stack) {
-                  debugPrint('Browser video listener error: $error\n$stack');
-                  if (mounted && widget.isActive) {
-                    ScaffoldMessenger.of(this.context).showSnackBar(
-                      SnackBar(content: Text(AppLocalizations.of(this.context).text('browser_load_error'))),
-                    );
-                  }
-                }
+                await _injectVideoListener(controller);
+              },
+              onLoadResource: (controller, resource) {
+                _mediaDetected(resource.url.toString());
               },
               onReceivedError: (controller, request, error) {
                 if (request.isForMainFrame == true && widget.isActive) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('${AppLocalizations.of(context).text('browser_load_error')}: ${error.description}')),
+                    SnackBar(
+                      content: Text(
+                        '${AppLocalizations.of(context).text('browser_load_error')}: ${error.description}',
+                      ),
+                    ),
                   );
                 }
               },
