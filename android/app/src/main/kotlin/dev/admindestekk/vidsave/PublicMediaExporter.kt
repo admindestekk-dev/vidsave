@@ -54,7 +54,13 @@ object PublicMediaExporter {
         }
     }
 
-    fun export(context: Context, sourcePath: String?, requestedName: String?, result: MethodChannel.Result) {
+    fun export(
+        context: Context,
+        sourcePath: String?,
+        requestedName: String?,
+        result: MethodChannel.Result,
+        mediaType: String? = null,
+    ) {
         val appContext = context.applicationContext
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
             appContext.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
@@ -67,6 +73,7 @@ object PublicMediaExporter {
                 require(!sourcePath.isNullOrBlank()) { "Dosya yolu eksik." }
                 val source = File(sourcePath)
                 require(source.isFile) { "İndirilen medya dosyası bulunamadı." }
+                require(source.length() > 0) { "İndirilen medya dosyası boş (0 bayt)." }
 
                 // URL parametrelerini (? ve #) temizle, dosya adını ayıkla
                 val rawRequested = requestedName?.substringBefore('?')?.substringBefore('#')?.trim()
@@ -79,7 +86,7 @@ object PublicMediaExporter {
                     name = if (sourceExt != null) "$name.$sourceExt" else "$name.mp4"
                 }
 
-                val mimeType = mimeTypeFor(name)
+                val mimeType = mimeTypeFor(name, mediaType)
                 val location = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     exportWithMediaStore(appContext, source, name, mimeType)
                 } else {
@@ -182,7 +189,12 @@ object PublicMediaExporter {
         try {
             val output = resolver.openOutputStream(uri)
                 ?: throw IllegalStateException("Android zil sesi dosyası açılamadı.")
-            output.use { stream -> source.inputStream().use { it.copyTo(stream) } }
+            val copiedBytes = output.use { stream ->
+                source.inputStream().use { it.copyTo(stream) }
+            }
+            check(copiedBytes > 0 && copiedBytes == source.length()) {
+                "Galeriye yazılan medya dosyası boş veya eksik (0 bayt)."
+            }
             val published = ContentValues().apply {
                 put(MediaStore.MediaColumns.IS_PENDING, 0)
                 put(MediaStore.Audio.Media.IS_RINGTONE, 1)
@@ -421,7 +433,12 @@ object PublicMediaExporter {
         var index = 1
         while (destination.exists()) destination = File(directory, numberedName(name, index++))
         try {
-            source.inputStream().use { input -> destination.outputStream().use { input.copyTo(it) } }
+            val copiedBytes = source.inputStream().use { input ->
+                destination.outputStream().use { input.copyTo(it) }
+            }
+            check(copiedBytes > 0 && destination.length() == copiedBytes) {
+                "Galeriye yazılan medya dosyası boş veya eksik (0 bayt)."
+            }
         } catch (error: Exception) {
             if (destination.exists() && !destination.delete()) {
                 Log.e("VidSaveMediaExport", "Tamamlanmamış dosya silinemedi: $destination")
@@ -462,8 +479,10 @@ object PublicMediaExporter {
             else -> false
         }
 
-    private fun mimeTypeFor(name: String): String =
-        when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+    private fun mimeTypeFor(name: String, mediaType: String?): String {
+        val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val isAudioExtension = extension in setOf("mp3", "m4a", "aac", "ogg")
+        val inferredMimeType = when (extension) {
             "mp3" -> "audio/mpeg"
             "m4a" -> "audio/mp4"
             "wav" -> "audio/wav"
@@ -481,6 +500,15 @@ object PublicMediaExporter {
             "png" -> "image/png"
             "webp" -> "image/webp"
             "gif" -> "image/gif"
-            else -> "video/mp4"
+            else -> null
         }
+        val isVideoExport = mediaType.equals("video", ignoreCase = true)
+        if (isVideoExport &&
+            !isAudioExtension &&
+            (inferredMimeType == null || inferredMimeType == "application/octet-stream")
+        ) {
+            return "video/mp4"
+        }
+        return inferredMimeType ?: "video/mp4"
+    }
 }

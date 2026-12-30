@@ -1498,6 +1498,8 @@ class MediaDownloader {
   static Future<bool> exportToPublicGallery(
     File file, {
     String? customFileName,
+    String? mediaType,
+    bool isInstagram = false,
     void Function(String errorMessage)? onError,
     void Function(String message)? onFeedback,
   }) async {
@@ -1519,8 +1521,31 @@ class MediaDownloader {
         return false;
       }
 
+      final sourceName = file.path.split(RegExp(r'[\\/]')).last;
+      final requestedMediaType = mediaType?.toLowerCase();
+      final isAudio = requestedMediaType == 'audio' ||
+          requestedMediaType == 'mp3' ||
+          (requestedMediaType == null &&
+              const {'mp3', 'm4a', 'aac', 'ogg'}.contains(
+                sourceName.split('.').last.toLowerCase(),
+              ));
+      final exportFile = isInstagram
+          ? await _normalizeInstagramExportFile(file, isAudio: isAudio)
+          : file;
+      final exportLength = await exportFile.length();
+      if (exportLength == 0) {
+        final errorMsg =
+            'Galeriye aktarılacak medya dosyası boş (0 bayt): ${exportFile.path}';
+        debugPrint('MediaDownloader.exportToPublicGallery HATA: $errorMsg');
+        onError?.call(errorMsg);
+        onFeedback?.call(errorMsg);
+        return false;
+      }
+
       // Dosya adını güvenli biçimde al ve URL parametrelerinden/özel karakterlerden arındır
-      final rawName = customFileName ?? file.path.split(RegExp(r'[\\/]')).last;
+      final rawName = isInstagram
+          ? exportFile.path.split(RegExp(r'[\\/]')).last
+          : customFileName ?? sourceName;
       var cleanName = rawName.split('?').first.split('#').first.trim();
       cleanName = cleanName.replaceAll(RegExp(r'[\\/:*?"<>|\r\n\t]+'), '_').trim();
       if (cleanName.isEmpty) cleanName = 'vidsave_media.mp4';
@@ -1528,7 +1553,11 @@ class MediaDownloader {
       if (Platform.isAndroid) {
         final savedUri = await _publicDownloadsChannel.invokeMethod<String>(
           'saveToDownloads',
-          {'sourcePath': file.path, 'fileName': cleanName},
+          {
+            'sourcePath': exportFile.path,
+            'fileName': cleanName,
+            'mediaType': mediaType,
+          },
         );
         if (savedUri == null || savedUri.isEmpty) {
           throw StateError('Android MediaStore (PublicMediaExporter) kayıt adresi döndürmedi.');
@@ -1544,10 +1573,10 @@ class MediaDownloader {
             ? name.split('.').last.toLowerCase()
             : '';
         if (_videoExtensions.contains(extension)) {
-          await PhotoManager.editor.saveVideo(file, title: name);
+          await PhotoManager.editor.saveVideo(exportFile, title: name);
         } else if (_imageExtensions.contains(extension)) {
           await PhotoManager.editor.saveImage(
-            await file.readAsBytes(),
+            await exportFile.readAsBytes(),
             filename: name,
             title: name,
           );
@@ -1560,7 +1589,7 @@ class MediaDownloader {
 
       debugPrint(
         'MediaDownloader.exportToPublicGallery: Platform ${Platform.operatingSystem} '
-        'özel galeri aktarımı gerektirmiyor; dosya yerel dizinde korundu: ${file.path}',
+        'özel galeri aktarımı gerektirmiyor; dosya yerel dizinde korundu: ${exportFile.path}',
       );
       return true;
     } on PlatformException catch (error, stack) {
@@ -1576,7 +1605,7 @@ class MediaDownloader {
       onFeedback?.call(msg);
       return false;
     } on FileSystemException catch (error, stack) {
-      final msg = 'Medya dosyası diskten okunamadı: ${error.message}';
+      final msg = 'Galeriye aktarım için medya dosyası kopyalanamadı: ${error.message}';
       debugPrint('MediaDownloader.exportToPublicGallery FileSystemException: $msg\n$stack');
       onError?.call(msg);
       onFeedback?.call(msg);
@@ -1594,6 +1623,33 @@ class MediaDownloader {
       onFeedback?.call(msg);
       return false;
     }
+  }
+
+  static Future<File> _normalizeInstagramExportFile(
+    File file, {
+    required bool isAudio,
+  }) async {
+    final extension = isAudio ? 'mp3' : 'mp4';
+    final currentName = file.path.split(RegExp(r'[\\/]')).last;
+    final isNormalizedName = RegExp(
+      r'^VidSave_IG_\d+\.(mp4|mp3)$',
+      caseSensitive: false,
+    ).hasMatch(currentName);
+    if (isNormalizedName && currentName.toLowerCase().endsWith('.$extension')) {
+      return file;
+    }
+
+    var timestamp = DateTime.now().millisecondsSinceEpoch;
+    var normalizedFile = File(
+      '${file.parent.path}${Platform.pathSeparator}VidSave_IG_$timestamp.$extension',
+    );
+    while (await normalizedFile.exists()) {
+      timestamp++;
+      normalizedFile = File(
+        '${file.parent.path}${Platform.pathSeparator}VidSave_IG_$timestamp.$extension',
+      );
+    }
+    return file.copy(normalizedFile.path);
   }
 
   /// Publishes a copy of the finished download to shared media storage.
@@ -1734,12 +1790,16 @@ int? downloadPercent(int receivedBytes, int? totalBytes) {
 Future<bool> exportToPublicGallery(
   File file, {
   String? customFileName,
+  String? mediaType,
+  bool isInstagram = false,
   void Function(String errorMessage)? onError,
   void Function(String message)? onFeedback,
 }) =>
     MediaDownloader.exportToPublicGallery(
       file,
       customFileName: customFileName,
+      mediaType: mediaType,
+      isInstagram: isInstagram,
       onError: onError,
       onFeedback: onFeedback,
     );

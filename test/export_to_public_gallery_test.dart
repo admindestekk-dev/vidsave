@@ -72,6 +72,75 @@ void main() {
       }
     });
 
+    test(
+      'Instagram video ve ses dosyalarını temiz uzantıyla kopyalar',
+      () async {
+        final tempDir = await Directory.systemTemp.createTemp(
+          'vidsave_instagram_export_test_',
+        );
+        final videoFile = File('${tempDir.path}/reel_without_extension');
+        final audioFile = File('${tempDir.path}/audio.bin');
+        await videoFile.writeAsBytes([1, 2, 3]);
+        await audioFile.writeAsBytes([4, 5, 6]);
+
+        try {
+          expect(
+            await exportToPublicGallery(
+              videoFile,
+              customFileName: 'Instagram_Reel?token=private',
+              mediaType: 'video',
+              isInstagram: true,
+            ),
+            isTrue,
+          );
+          expect(
+            await exportToPublicGallery(
+              audioFile,
+              customFileName: 'Instagram_Audio.bin',
+              mediaType: 'audio',
+              isInstagram: true,
+            ),
+            isTrue,
+          );
+
+          final normalizedFiles = tempDir
+              .listSync()
+              .whereType<File>()
+              .where(
+                (file) => RegExp(
+                  r'^VidSave_IG_\d+\.(mp4|mp3)$',
+                  caseSensitive: false,
+                ).hasMatch(file.uri.pathSegments.last),
+              )
+              .toList();
+          expect(normalizedFiles, hasLength(2));
+          expect(
+            normalizedFiles.any(
+              (file) => file.path.toLowerCase().endsWith('.mp4'),
+            ),
+            isTrue,
+          );
+          expect(
+            normalizedFiles.any(
+              (file) => file.path.toLowerCase().endsWith('.mp3'),
+            ),
+            isTrue,
+          );
+          if (Platform.isAndroid) {
+            expect(calls, hasLength(2));
+            expect(calls.first.arguments['mediaType'], 'video');
+            expect(calls.first.arguments['fileName'], endsWith('.mp4'));
+            expect(calls.last.arguments['mediaType'], 'audio');
+            expect(calls.last.arguments['fileName'], endsWith('.mp3'));
+          }
+        } finally {
+          if (await tempDir.exists()) {
+            await tempDir.delete(recursive: true);
+          }
+        }
+      },
+    );
+
     test('Başarılı dışa aktarma: MethodChannel çağrılır ve dosya adı temizlenir', () async {
       final tempDir = await Directory.systemTemp.createTemp('vidsave_export_test_');
       final validFile = File('${tempDir.path}/instagram_reel_123.mp4');

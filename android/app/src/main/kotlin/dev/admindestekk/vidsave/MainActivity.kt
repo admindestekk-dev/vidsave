@@ -37,7 +37,7 @@ class MainActivity : AudioServiceActivity() {
         private const val STATUS_STORAGE_REQUEST = 4211
     }
 
-    private var pendingLegacyExport: Pair<String, String>? = null
+    private var pendingLegacyExport: Triple<String, String, String?>? = null
     private var pendingLegacyResult: MethodChannel.Result? = null
     private var pendingRingtone: Pair<String, String>? = null
     private var pendingRingtoneResult: MethodChannel.Result? = null
@@ -67,6 +67,7 @@ class MainActivity : AudioServiceActivity() {
 
             val sourcePath = call.argument<String>("sourcePath")
             val fileName = call.argument<String>("fileName")
+            val mediaType = call.argument<String>("mediaType")
             if (sourcePath.isNullOrBlank() || fileName.isNullOrBlank()) {
                 result.error("invalid_arguments", "Dosya yolu veya adı eksik.", null)
                 return@setMethodCallHandler
@@ -80,7 +81,7 @@ class MainActivity : AudioServiceActivity() {
                     result.error("export_in_progress", "Başka bir kayıt işlemi sürüyor.", null)
                     return@setMethodCallHandler
                 }
-                pendingLegacyExport = sourcePath to fileName
+                pendingLegacyExport = Triple(sourcePath, fileName, mediaType)
                 pendingLegacyResult = result
                 requestPermissions(
                     arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
@@ -89,7 +90,13 @@ class MainActivity : AudioServiceActivity() {
                 return@setMethodCallHandler
             }
 
-            PublicMediaExporter.export(applicationContext, sourcePath, fileName, result)
+            PublicMediaExporter.export(
+                applicationContext,
+                sourcePath,
+                fileName,
+                result,
+                mediaType,
+            )
         }
 
         MethodChannel(
@@ -591,7 +598,13 @@ class MainActivity : AudioServiceActivity() {
             result.error("invalid_request", "Kayıt isteği bulunamadı.", null)
             return
         }
-        PublicMediaExporter.export(applicationContext, request.first, request.second, result)
+        PublicMediaExporter.export(
+            applicationContext,
+            request.first,
+            request.second,
+            result,
+            request.third,
+        )
     }
 
     private fun requestRingtoneSettingsAccess() {

@@ -46,6 +46,9 @@ class UnifiedDownloadEngine {
     'webma',
   };
 
+  String _instagramFileName({required bool isAudio}) =>
+      'VidSave_IG_${DateTime.now().millisecondsSinceEpoch}.${isAudio ? 'mp3' : 'mp4'}';
+
   /// Verilen URL için önizleme veya kalite seçeneklerini çözer.
   ///
   /// Önce Render Pro ApiService üzerinden analiz dener.
@@ -286,15 +289,18 @@ class UnifiedDownloadEngine {
           final safeName = cleanFileName.isNotEmpty
               ? cleanFileName
               : 'vidsave_media.${normalizedType == 'mp3' ? 'mp3' : (isPhoto ? 'jpg' : 'mp4')}';
+          final downloadFileName = isInstagram && !isPhoto
+              ? _instagramFileName(isAudio: isAudio)
+              : safeName;
 
-          var uniqueName = safeName;
+          var uniqueName = downloadFileName;
           var copyIndex = 1;
           while (File('${appDir.path}${Platform.pathSeparator}$uniqueName')
               .existsSync()) {
-            final dot = safeName.lastIndexOf('.');
+            final dot = downloadFileName.lastIndexOf('.');
             uniqueName = dot > 0
-                ? '${safeName.substring(0, dot)}_$copyIndex${safeName.substring(dot)}'
-                : '${safeName}_$copyIndex';
+                ? '${downloadFileName.substring(0, dot)}_$copyIndex${downloadFileName.substring(dot)}'
+                : '${downloadFileName}_$copyIndex';
             copyIndex++;
           }
           final savePath = '${appDir.path}${Platform.pathSeparator}$uniqueName';
@@ -456,6 +462,8 @@ class UnifiedDownloadEngine {
           final exported = await MediaDownloader.exportToPublicGallery(
             downloadedFile,
             customFileName: finalFileName,
+            mediaType: isAudio ? 'audio' : (isPhoto ? 'image' : 'video'),
+            isInstagram: isInstagram && !isPhoto,
             onError: (err) {
               exportError = err;
               onGalleryExportError?.call(err);
@@ -567,7 +575,9 @@ class UnifiedDownloadEngine {
       }
       final media = ResolvedMedia(
         url: resolvedMedia.url,
-        fileName: resolvedMedia.fileName,
+        fileName: isInstagram && !isPhoto
+            ? _instagramFileName(isAudio: isAudio)
+            : resolvedMedia.fileName,
         mimeType: resolvedMedia.mimeType,
         fileSizeInBytes: resolvedMedia.fileSizeInBytes,
         downloadHeaders: resolvedDownloadHeaders,
@@ -774,6 +784,8 @@ class UnifiedDownloadEngine {
       final exported = await MediaDownloader.exportToPublicGallery(
         targetDownloadedFile,
         customFileName: finalFileName,
+        mediaType: isAudio ? 'audio' : (isPhoto ? 'image' : 'video'),
+        isInstagram: isInstagram && !isPhoto,
         onError: (err) {
           exportError = err;
           onGalleryExportError?.call(err);
